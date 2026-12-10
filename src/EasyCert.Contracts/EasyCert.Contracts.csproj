@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Wire contracts shared by the EasyCert core, portal and agent.</Description>
+  </PropertyGroup>
+</Project>
