@@ -19,7 +19,7 @@ public sealed class AlertService(CoreDbContext db, IEmailSender email, IOptionsM
         logger.LogWarning("ALERT {Subject}", subject);
         try
         {
-            await email.SendAsync(options.CurrentValue.Alerts.Recipients, "[EasyCert] " + subject, body + "\n\n-- \nEasyCert", ct);
+            await email.SendAsync(options.CurrentValue.Alerts.EffectiveRecipients, "[EasyCert] " + subject, body + "\n\n-- \nEasyCert", ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

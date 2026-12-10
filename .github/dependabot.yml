@@ -1,0 +1,39 @@
+# Keeps every dependency current: NuGet packages, GitHub Actions (pinned by commit), base images,
+# the Go test helper and the browser test. Minor and patch updates are grouped to limit noise.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      dotnet:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories:
+      - /deploy/docker
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        update-types: [minor, patch, digest]
+
+  - package-ecosystem: gomod
+    directory: /tests/e2e/dnsproxy
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule:
+      interval: monthly

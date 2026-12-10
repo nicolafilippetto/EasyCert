@@ -1,0 +1,26 @@
+# syntax=docker/dockerfile:1
+# acme-dns (https://github.com/joohoi/acme-dns) built from a pinned source tag into a minimal,
+# non-root image. It answers the DNS-01 challenges: the only service exposed to the Internet (port 53).
+
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS build
+ARG TARGETOS TARGETARCH
+ARG ACME_DNS_VERSION=v2.0.2
+# Commit of the tag above: the build fails if the tag is ever moved.
+ARG ACME_DNS_COMMIT=4e5a69e5fb742dde4f755b7f56aee2aea76e19bf
+WORKDIR /src
+RUN git clone --depth 1 --branch "$ACME_DNS_VERSION" https://github.com/joohoi/acme-dns.git . \
+ && if [ -n "$ACME_DNS_COMMIT" ]; then test "$(git rev-parse HEAD)" = "$ACME_DNS_COMMIT"; fi \
+ # acme-dns releases are rare: take the latest golang.org/x modules for their security fixes
+ # (the CI image scan checks the result).
+ && go get golang.org/x/crypto@latest golang.org/x/net@latest golang.org/x/text@latest \
+ && go mod tidy \
+ && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/acme-dns . \
+ && mkdir -p /out/var/lib/acme-dns
+
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY --from=build /out/acme-dns /usr/local/bin/acme-dns
+COPY --from=build --chown=65532:65532 /out/var/lib/acme-dns /var/lib/acme-dns
+USER 65532:65532
+EXPOSE 53/udp 53/tcp 80
+VOLUME ["/var/lib/acme-dns"]
+ENTRYPOINT ["/usr/local/bin/acme-dns", "-c", "/etc/acme-dns/config.cfg"]

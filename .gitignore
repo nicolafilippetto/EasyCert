@@ -19,3 +19,4 @@ deploy/.env
 *.p12
 *.key
 !**/testdata/**
+node_modules/

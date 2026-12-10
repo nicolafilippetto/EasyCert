@@ -1,13 +1,11 @@
-module github.com/easycert/easycert/tests/e2e/dnsproxy
+module easycert/e2e/dnsproxy
 
-go 1.24
+go 1.26.0
 
-require github.com/miekg/dns v1.1.62
+require github.com/miekg/dns v1.1.74
 
 require (
-	golang.org/x/mod v0.18.0 // indirect
-	golang.org/x/net v0.27.0 // indirect
-	golang.org/x/sync v0.7.0 // indirect
-	golang.org/x/sys v0.22.0 // indirect
-	golang.org/x/tools v0.22.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )

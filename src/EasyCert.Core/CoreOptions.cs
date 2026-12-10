@@ -73,7 +73,13 @@ public sealed class RenewalOptions
 
 public sealed class AlertOptions
 {
+    /// <summary>Alert recipients. Each entry may also hold several addresses separated by commas.</summary>
     public List<string> Recipients { get; set; } = [];
+
+    public IReadOnlyList<string> EffectiveRecipients => Recipients
+        .SelectMany(r => r.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
 
     /// <summary>Send an expiry warning when a certificate crosses each of these thresholds.</summary>
     /// <summary>Days before expiry at which a warning is mailed. Empty = 21, 14, 7, 3, 1.</summary>

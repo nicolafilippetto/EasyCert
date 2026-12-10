@@ -1,0 +1,9 @@
+{
+  "name": "easycert-e2e",
+  "private": true,
+  "description": "Browser test of the EasyCert portal (run by run-e2e.sh)",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

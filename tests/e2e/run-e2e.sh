@@ -197,7 +197,7 @@ if [[ "$PORTAL_UI" == 1 ]]; then
     dotnet EasyCert.Web.dll
   wait_for "portal" "curl -skf https://localhost:18444/healthz"
   SHOTS="${SCREENSHOTS:-$WORK/screenshots}"
-  (cd "$ROOT/tests/e2e" && node portal-ui.cjs https://localhost:18444/ "$WORK/breakglass" "$SHOTS")
+  (cd "$ROOT/tests/e2e" && EXPECT_CERTIFICATE=1 node portal-ui.cjs https://localhost:18444/ "$WORK/breakglass" "$SHOTS")
   api GET /audit | jq -e 'map(.action) | index("security.break-glass-login") != null' >/dev/null
   echo "Screenshots in $SHOTS"
 fi

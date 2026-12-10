@@ -1,0 +1,95 @@
+# Development
+
+## Layout
+
+| Path | |
+|---|---|
+| `src/EasyCert.Crypto` | Key algorithms (pluggable), CSR, PEM/PKCS#12 conversions |
+| `src/EasyCert.Acme` | RFC 8555 ACME client, EAB, acme-dns client, CNAME delegation checker |
+| `src/EasyCert.Contracts` | DTOs shared by core, portal and agent |
+| `src/EasyCert.Core` | Core service (minimal APIs, EF Core + SQLite, workers) |
+| `src/EasyCert.Web` | Portal (Blazor, ASP.NET Core Identity with passkeys) |
+| `src/EasyCert.Agent` | Agent (worker service, installers) |
+| `tests/EasyCert.Tests` | Unit and Pebble integration tests (xUnit v3) |
+| `tests/e2e` | End-to-end script, DNS helper, Playwright portal test |
+| `deploy/` | Dockerfiles, compose file, setup and agent install scripts |
+| `tools/` | Release helpers (update signing) |
+
+## Build and test
+
+Requirements: the .NET SDK from `global.json`. Optional: Go (Pebble, acme-dns), Node.js (portal test), Docker.
+
+```bash
+dotnet build EasyCert.slnx
+dotnet test --project tests/EasyCert.Tests
+```
+
+The Pebble integration tests run when the Pebble binaries are found (`PEBBLE_BIN_DIR`, `/opt/tools` or `PATH`)
+and are skipped otherwise; CI sets `EASYCERT_REQUIRE_PEBBLE=1` so they cannot be skipped there:
+
+```bash
+go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
+go install github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
+export PEBBLE_TEST_DIR=$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.10.3/test
+```
+
+### End-to-end
+
+`tests/e2e/run-e2e.sh` starts Pebble, challtestsrv, acme-dns, a small DNS proxy, the core, an agent and the
+portal on localhost and checks the whole flow: CA account, domain delegation, enrollment with fingerprint
+pinning and single-use token, approval, wildcard issuance with dns-01, installation in all formats, post
+command, forced renewal and reinstallation, disabling an agent, and in Chromium with a virtual WebAuthn
+authenticator: break-glass sign-in, invitation, passkey registration and passkey sign-in. See the header of the
+script for the tools it needs (the CI job installs them).
+
+```bash
+(cd tests/e2e && npm ci && npx playwright install chromium)
+TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and pull request:
+
+- build (warnings are errors, .NET analyzers), unit + Pebble tests, vulnerable NuGet packages,
+  end-to-end test with screenshots of the portal as an artifact;
+- Windows build and tests, single-file agent publish;
+- the three container images: build, start and health check, Trivy scan;
+- gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
+- dependency review on pull requests (public repository).
+
+`codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories. Dependabot
+(`.github/dependabot.yml`) keeps NuGet packages, actions, base images, Go and npm dependencies current.
+
+## Releases
+
+Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
+
+1. runs the tests, publishes the agent for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`;
+2. signs the agent update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`);
+3. builds the images for amd64 and arm64 with SBOM and provenance, pushes them to
+   `ghcr.io/<owner>/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
+   signs them;
+4. creates the GitHub release with the agents, install scripts, manifest and `SHA256SUMS`.
+
+### One-time repository setup
+
+1. **Update signing key**: `tools/new-update-signing-key.sh /some/private/folder`, store the private key as the
+   Actions secret `AGENT_UPDATE_SIGNING_KEY`, append the public key to `src/EasyCert.Agent/update-signing-keys.pem`,
+   commit, and delete the private key file. Without it, releases work but agents do not self-update.
+2. **Image signing** while the repository is private (keyless signing would publish the repository identity in
+   the public Sigstore log): `cosign generate-key-pair` and store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
+   secrets; publish `cosign.pub` with the release notes. Public repositories sign keyless automatically.
+3. **Settings → Code security**: enable Dependabot alerts and security updates, secret scanning and push
+   protection, private vulnerability reporting; CodeQL and dependency review work once the repository is
+   public (or with GitHub Code Security).
+4. Protect `main`: require the CI checks and pull request reviews.
+
+Verify a released image:
+
+```bash
+cosign verify ghcr.io/<owner>/easycert-core:<version> \
+  --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/release.yml@.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/<owner>/easycert-core:<version> --owner <owner>
+```

@@ -1,0 +1,27 @@
+[Unit]
+Description=EasyCert agent (installs TLS certificates managed by EasyCert)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/easycert-agent/easycert-agent run
+Environment=EASYCERT_AGENT_CONFIG=/etc/easycert-agent/agentsettings.json
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+# Exit code 3 after a signed self-update: start the new binary.
+Restart=always
+RestartSec=10
+# Runs as root because post-install commands (e.g. reloading a web server) usually need it.
+# What it may write and run is limited by agentsettings.json (AllowedPaths, actions).
+NoNewPrivileges=false
+PrivateTmp=true
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

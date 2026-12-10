@@ -21,6 +21,14 @@ if (command == "apply-update" && OperatingSystem.IsWindows())
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 var configPath = Arg("--config") ?? Environment.GetEnvironmentVariable("EASYCERT_AGENT_CONFIG") ?? Path.Combine(AppContext.BaseDirectory, "agentsettings.json");
+// The configuration decides which commands run and where files go: it must not be writable by others.
+if (!OperatingSystem.IsWindows() && File.Exists(configPath)
+    && (File.GetUnixFileMode(configPath) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
+{
+    Console.Error.WriteLine($"Refusing to start: {configPath} is writable by group or others. Fix it with: chmod go-w {configPath}");
+    return 2;
+}
+
 builder.Configuration.AddJsonFile(configPath, optional: true, reloadOnChange: true);
 builder.Configuration.AddEnvironmentVariables("EASYCERT_");
 

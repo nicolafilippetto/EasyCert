@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# EasyCert core: ACME client, renewals, SQLite, admin API (internal) and agent API (mTLS).
+# Build from the repository root:  docker build -f deploy/docker/Dockerfile.core .
+# Signed agent updates can be bundled with:  --build-context agent-updates=<folder>
+
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+ARG TARGETARCH
+ARG VERSION=0.0.0-dev
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY src/ src/
+RUN dotnet publish src/EasyCert.Core -c Release -a "$TARGETARCH" --no-self-contained -p:UseAppHost=false -p:Version="$VERSION" -o /app \
+ && mkdir -p /volumes/data /volumes/shared
+
+# Empty unless a folder is passed with --build-context agent-updates=...
+FROM scratch AS agent-updates
+
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+WORKDIR /app
+COPY --from=build /app .
+COPY --from=agent-updates / /app/agent-updates/
+# Volume mount points owned by the non-root user of the image.
+COPY --from=build --chown=$APP_UID:$APP_UID /volumes/data /data
+COPY --from=build --chown=$APP_UID:$APP_UID /volumes/shared /shared
+USER $APP_UID
+ENV ASPNETCORE_HTTP_PORTS="" \
+    EasyCert__DataDirectory=/data \
+    EasyCert__ApiTokenFile=/shared/core-api-token \
+    EasyCert__AgentUpdatesDirectory=/app/agent-updates
+EXPOSE 8080 8443
+VOLUME ["/data", "/shared"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s CMD ["dotnet", "EasyCert.Core.dll", "healthcheck"]
+ENTRYPOINT ["dotnet", "EasyCert.Core.dll"]

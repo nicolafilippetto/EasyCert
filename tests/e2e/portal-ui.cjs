@@ -2,6 +2,7 @@
 // break-glass sign-in -> invite an administrator -> create a passkey from the invitation ->
 // sign out -> sign in with the passkey -> the invitation cannot be reused -> visit every page.
 // Usage: node portal-ui.cjs <portal-url> <break-glass-password-file> <screenshot-dir>
+// With EXPECT_CERTIFICATE=1 the certificate detail page must be reachable from the list.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -84,14 +85,20 @@ const expect = (cond, what) => { if (!cond) { throw new Error(`Expectation faile
     await p.screenshot({ path: `${shots}/${path.replace('/', '-').toLowerCase()}.png`, fullPage: true });
   }
 
-  // Certificate detail page, reached from the list.
+  // Certificate detail page, reached from the list. The list is filled after the first render.
   await p.goto(base + 'certificates');
-  const href = await p.locator('table a[href^="certificates/"]').first().getAttribute('href', { timeout: 10000 });
-  await p.goto(base + href);
-  await p.waitForSelector('text=Installed on');
-  await p.waitForTimeout(800);
-  expect(await p.isVisible('text=Up to date'), 'deployment shown as up to date');
-  await p.screenshot({ path: `${shots}/certificate-detail.png`, fullPage: true });
+  await p.waitForSelector('h1');
+  const links = p.locator('table a[href^="certificates/"]');
+  const wanted = process.env.EXPECT_CERTIFICATE === '1';
+  await links.first().waitFor({ timeout: wanted ? 15000 : 3000 }).catch(() => {});
+  expect(!wanted || await links.count() > 0, 'certificate listed');
+  if (await links.count() > 0) {
+    await p.goto(base + await links.first().getAttribute('href'));
+    await p.waitForSelector('text=Installed on');
+    await p.waitForTimeout(800);
+    expect(await p.isVisible('text=Up to date'), 'deployment shown as up to date');
+    await p.screenshot({ path: `${shots}/certificate-detail.png`, fullPage: true });
+  }
 
   await browser.close();
   // The antiforgery failures of a page closed mid-request are not errors of the portal.

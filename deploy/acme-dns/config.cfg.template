@@ -1,0 +1,33 @@
+# acme-dns configuration, rendered by deploy/setup.sh from deploy/.env. Do not edit the rendered copy.
+[general]
+# DNS on port 53 (UDP and TCP): the only port EasyCert exposes to the Internet.
+listen = "0.0.0.0:53"
+protocol = "both"
+# The zone delegated to this server, e.g. acme.example.com (NS record in the parent zone).
+domain = "__ACMEDNS_ZONE__"
+nsname = "__ACMEDNS_ZONE__"
+nsadmin = "__ACMEDNS_NSADMIN__"
+records = [
+    "__ACMEDNS_ZONE__. A __ACMEDNS_PUBLIC_IP__",
+    "__ACMEDNS_ZONE__. NS __ACMEDNS_ZONE__.",
+]
+debug = false
+
+[database]
+engine = "sqlite"
+connection = "/var/lib/acme-dns/acme-dns.db"
+
+[api]
+# Reachable only on the internal Docker network (the port is not published): only the core uses it.
+ip = "0.0.0.0"
+port = "80"
+tls = "none"
+disable_registration = false
+corsorigins = []
+use_header = false
+header_name = "X-Forwarded-For"
+
+[logconfig]
+loglevel = "info"
+logtype = "stdout"
+logformat = "text"

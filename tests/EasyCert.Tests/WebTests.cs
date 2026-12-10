@@ -30,6 +30,14 @@ public sealed class WebTests : IDisposable
         => Assert.Equal(allowed, Filter().IsAllowed(IPAddress.Parse(ip)));
 
     [Fact]
+    public void Ip_filter_accepts_comma_separated_and_blank_entries()
+    {
+        Assert.True(Filter("10.1.0.0/16, 192.0.2.0/24").IsAllowed(IPAddress.Parse("192.0.2.7")));
+        Assert.False(Filter("10.1.0.0/16, 192.0.2.0/24").IsAllowed(IPAddress.Parse("10.2.0.1")));
+        Assert.True(Filter("").IsAllowed(IPAddress.Parse("10.2.0.1")));
+    }
+
+    [Fact]
     public async Task Ip_filter_blocks_before_the_pipeline()
     {
         var reached = false;

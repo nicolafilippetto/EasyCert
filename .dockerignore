@@ -1,0 +1,17 @@
+# Only what the Dockerfiles copy: keeps secrets and local data out of the build context.
+**/bin/
+**/obj/
+**/node_modules/
+.git/
+.github/
+deploy/data/
+deploy/secrets/
+deploy/.env
+docs/
+tests/
+TestResults/
+artifacts/
+*.db
+*.pfx
+*.p12
+*.key

@@ -6,7 +6,16 @@ namespace EasyCert.Web.Services;
 /// <summary>Rejects clients outside the allowed networks before anything else runs.</summary>
 public sealed class IpFilterMiddleware(RequestDelegate next, IOptions<WebOptions> options, ILogger<IpFilterMiddleware> logger)
 {
-    private readonly List<IPNetwork> _networks = (options.Value.AllowedNetworks.Count > 0 ? options.Value.AllowedNetworks : WebOptions.DefaultAllowedNetworks).Select(IPNetwork.Parse).ToList();
+    private readonly List<IPNetwork> _networks = Parse(options.Value.AllowedNetworks);
+
+    /// <summary>Entries may hold several comma-separated networks; none at all means the private ranges.</summary>
+    public static List<IPNetwork> Parse(IEnumerable<string> entries)
+    {
+        var list = entries
+            .SelectMany(e => e.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToList();
+        return (list.Count > 0 ? list : WebOptions.DefaultAllowedNetworks).Select(IPNetwork.Parse).ToList();
+    }
 
     public async Task InvokeAsync(HttpContext context)
     {

@@ -1,0 +1,187 @@
+# Release: push a tag such as v1.2.0.
+#   - agents: single-file executables for Windows and Linux, plus the update manifest signed with
+#     the AGENT_UPDATE_SIGNING_KEY secret (see tools/new-update-signing-key.sh);
+#   - images: core, web and acme-dns for amd64 and arm64 on GHCR, with SBOM and provenance,
+#     signed with cosign (keyless on public repositories, COSIGN_PRIVATE_KEY otherwise);
+#   - a GitHub release with the agents, the signed manifest and checksums.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  agents:
+    name: Agent binaries and signed update
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Tests
+        run: dotnet test --project tests/EasyCert.Tests -c Release
+      - name: Publish agents
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64; do
+            dotnet publish src/EasyCert.Agent -c Release -r "$rid" -p:Version="$VERSION" -o "out/$rid"
+            ext=""; [[ $rid == win-* ]] && ext=".exe"
+            install -D "out/$rid/easycert-agent$ext" "packages/easycert-agent-$rid$ext"
+          done
+          cp src/EasyCert.Agent/agentsettings.json deploy/agent/* packages/
+      - name: Sign the update manifest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          AGENT_UPDATE_SIGNING_KEY: ${{ secrets.AGENT_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$AGENT_UPDATE_SIGNING_KEY" ]; then
+            echo "::warning::AGENT_UPDATE_SIGNING_KEY is not set: agents of this release cannot self-update to it."
+            mkdir -p agent-updates
+            echo "No signed agent update in this release." > agent-updates/README.txt
+            exit 0
+          fi
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          (umask 077; printf '%s\n' "$AGENT_UPDATE_SIGNING_KEY" > "$key")
+          mkdir -p update-packages; cp packages/easycert-agent-* update-packages/
+          tools/make-agent-update.sh "$VERSION" update-packages "$key" agent-updates
+          rm -f "$key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: agents
+          path: packages/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: agent-updates
+          path: agent-updates/
+          include-hidden-files: false
+
+  images:
+    name: Image ${{ matrix.image }}
+    needs: agents
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [core, web, acme-dns]
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/easycert-${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: agent-updates
+          path: agent-updates
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ needs.agents.outputs.version }}
+          build-contexts: ${{ matrix.image == 'core' && 'agent-updates=agent-updates' || '' }}
+          sbom: true
+          provenance: mode=max
+      - name: Scan the pushed image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PKG_TYPES: library
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign (keyless, public repositories)
+        if: ${{ !github.event.repository.private }}
+        run: cosign sign --yes "$IMAGE@${{ steps.build.outputs.digest }}"
+      - name: Sign (key, private repositories)
+        # Keyless signing would publish the repository identity in the public Rekor log.
+        if: ${{ github.event.repository.private }}
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          if [ -z "$COSIGN_PRIVATE_KEY" ]; then echo "::warning::COSIGN_PRIVATE_KEY is not set: image not signed."; exit 0; fi
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY --tlog-upload=false "$IMAGE@${{ steps.build.outputs.digest }}"
+      - name: Provenance attestation
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: GitHub release
+    needs: [agents, images]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: agents
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: agent-updates
+          path: agent-updates
+      - name: Checksums
+        run: |
+          if [ -f agent-updates/manifest.json ]; then cp agent-updates/manifest.json release/agent-update-manifest.json; fi
+          (cd release && sha256sum -- * > SHA256SUMS)
+      - name: Provenance of the agent binaries
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: release/easycert-agent-*
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" release/* --repo "$REPO" --title "EasyCert $TAG" --generate-notes --verify-tag

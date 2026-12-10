@@ -13,6 +13,11 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
+if (EasyCert.Contracts.HealthCheck.IsRequested(args))
+{
+    return await EasyCert.Contracts.HealthCheck.RunAsync(args, "http://127.0.0.1:8080/healthz");
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddEnvironmentVariables("EASYCERT_");
 
@@ -108,6 +113,7 @@ app.MapAgentEndpoints(options.AgentEndpoint.Port);
 app.Logger.LogInformation("EasyCert core started. Agent endpoint {Url}, agent CA {Fingerprint}",
     options.AgentEndpoint.PublicUrl, app.Services.GetRequiredService<AgentCa>().Fingerprint);
 await app.RunAsync();
+return 0;
 
 static SocketsHttpHandler CreateAcmeHandler(string? extraRootsFile)
 {

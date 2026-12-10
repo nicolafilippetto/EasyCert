@@ -1,4 +1,5 @@
 using System.Net;
+using EasyCert.Contracts;
 using EasyCert.Web;
 using EasyCert.Web.Components;
 using EasyCert.Web.Components.Account;
@@ -9,6 +10,11 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+
+if (HealthCheck.IsRequested(args))
+{
+    return await HealthCheck.RunAsync(args, "https://127.0.0.1:8443/healthz");
+}
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddEnvironmentVariables("EASYCERT_");
@@ -141,3 +147,4 @@ app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.MapAccountEndpoints();
 
 await app.RunAsync();
+return 0;
