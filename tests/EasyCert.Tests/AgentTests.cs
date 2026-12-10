@@ -66,28 +66,44 @@ public class AgentTests
     }
 
     [Fact]
-    public void Config_validation_rejects_unknown_types_relative_commands_and_outside_paths()
+    public void Config_validation_rejects_unknown_types_relative_commands_and_paths_outside_AllowedPaths()
     {
-        var registry = new InstallerRegistry([new FolderInstaller(new PathGuard(["/srv/certs"])), new TomcatInstaller(new PathGuard(["/srv/certs"]))]);
+        var srv = OperatingSystem.IsWindows() ? @"C:\srv\certs" : "/srv/certs";
+        var outside = OperatingSystem.IsWindows() ? @"C:\Windows" : "/etc";
+        var registry = InstallerRegistry.CreateDefault(new CommandRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandRunner>.Instance));
         var options = new AgentOptions
         {
             ServerUrl = "https://easycert.test:8443",
             CaFingerprint = "sha256:" + new string('a', 64),
-            Actions =
+            AllowedPaths = [srv],
+            Certificates =
             {
-                ["ok"] = new ActionOptions { Type = "Folder", Directory = "/srv/certs/web" },
-                ["outside"] = new ActionOptions { Type = "Folder", Directory = "/etc" },
-                ["bad-type"] = new ActionOptions { Type = "Nginx" },
-                ["relative"] = new ActionOptions { Type = "Folder", Directory = "/srv/certs/x", PostCommand = new CommandOptions { Program = "systemctl" } },
-                ["bad name!"] = new ActionOptions { Type = "Folder", Directory = "/srv/certs/y" },
+                ["ok"] = [new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "web") }],
+                ["mixed"] =
+                [
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = outside },
+                    new TargetOptions { Type = "Nginx" },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "x"), PostCommand = new CommandOptions { Program = "systemctl" } },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = "relative/dir" },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "p"), Format = "Pfx" },
+                ],
             },
         };
         var problems = registry.Validate(options);
-        Assert.Contains(problems, p => p.Contains("outside", StringComparison.Ordinal) && p.Contains("AllowedPaths", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("Nginx", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("absolute", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("bad name!", StringComparison.Ordinal));
-        Assert.DoesNotContain(problems, p => p.StartsWith("Action ok:", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("mixed #1:", StringComparison.Ordinal) && p.Contains("AllowedPaths", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("mixed #2:", StringComparison.Ordinal) && p.Contains("Nginx", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("mixed #3:", StringComparison.Ordinal) && p.Contains("absolute", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("mixed #4:", StringComparison.Ordinal) && p.Contains("full path", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("mixed #5:", StringComparison.Ordinal) && p.Contains("password", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("ok", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Targets_are_found_by_certificate_name_ignoring_case()
+    {
+        var options = new AgentOptions { Certificates = { ["App.Example"] = [new TargetOptions { Type = TargetTypes.Folder }] } };
+        Assert.Single(options.TargetsFor("app.example"));
+        Assert.Empty(options.TargetsFor("other"));
     }
 
     [Fact]
@@ -98,12 +114,11 @@ public class AgentTests
         {
             var (chain, key) = TestCerts.CreateChain(EcdsaKeyAlgorithm.P384, "app.example.test");
             using var bundle = CertificateBundle.FromPem(chain, key);
-            var action = new ActionOptions { Type = "Folder", Directory = Path.Combine(root, "web"), Format = "All", PasswordFile = Path.Combine(root, "web", "pfx.pass") };
-            var assignment = new DeploymentAssignment(Guid.NewGuid(), Guid.NewGuid(), "app", bundle.ThumbprintSha1, "web");
-            var material = new CertificateMaterial(assignment.DeploymentId, assignment.CertificateId, bundle.ThumbprintSha1, chain, key, ["app.example.test"], DateTimeOffset.UtcNow.AddDays(90));
-            var installer = new FolderInstaller(new PathGuard([root]));
+            var target = new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(root, "web"), Format = "All", PasswordFile = Path.Combine(root, "secrets", "pfx.pass") };
+            var grant = Grant(bundle);
+            var material = new CertificateMaterial(grant.GrantId, grant.CertificateId, bundle.ThumbprintSha1, chain, key, ["app.example.test"], DateTimeOffset.UtcNow.AddDays(90));
 
-            await installer.InstallAsync(new InstallContext("web", action, assignment, material, bundle), TestContext.Current.CancellationToken);
+            await new FolderInstaller().InstallAsync(new InstallContext(target, grant, material, bundle), TestContext.Current.CancellationToken);
 
             foreach (var f in new[] { "cert.pem", "chain.pem", "fullchain.pem", "privkey.pem", "certificate.pfx", "certificate.der" })
             {
@@ -115,7 +130,7 @@ public class AgentTests
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(root, "web", "privkey.pem")));
             }
 
-            var password = File.ReadAllText(Path.Combine(root, "web", "pfx.pass")).Trim();
+            var password = File.ReadAllText(Path.Combine(root, "secrets", "pfx.pass")).Trim();
             var pfx = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12CollectionFromFile(Path.Combine(root, "web", "certificate.pfx"), password);
             Assert.Contains(pfx, c => c.HasPrivateKey);
         }
@@ -126,14 +141,260 @@ public class AgentTests
     }
 
     [Fact]
+    public void A_target_writes_only_inside_its_own_folders()
+    {
+        var guard = PathGuard.ForTarget(new TargetOptions { Directory = "/srv/web", PasswordFile = "/etc/easycert/web.pass" });
+        Assert.True(guard.IsAllowed("/srv/web/cert.pem"));
+        Assert.True(guard.IsAllowed("/etc/easycert/web.pass"));
+        Assert.False(guard.IsAllowed("/srv/other/cert.pem"));
+        Assert.False(guard.IsAllowed("/etc/passwd"));
+    }
+
+    [Fact]
     public void Verify_rejects_wrong_thumbprint_and_disallowed_names()
     {
         var (chain, key) = TestCerts.CreateChain(EcdsaKeyAlgorithm.P384, "app.example.test");
         using var bundle = CertificateBundle.FromPem(chain, key);
-        var good = new DeploymentAssignment(Guid.NewGuid(), Guid.NewGuid(), "app", bundle.ThumbprintSha1, "web");
-        AgentWorker.Verify(bundle, good, new ActionOptions());
-        Assert.Throws<InvalidOperationException>(() => AgentWorker.Verify(bundle, good with { Thumbprint = new string('0', 40) }, new ActionOptions()));
-        Assert.Throws<InvalidOperationException>(() => AgentWorker.Verify(bundle, good, new ActionOptions { AllowedNames = ["*.other.test"] }));
+        var good = Grant(bundle);
+        AgentWorker.Verify(bundle, good, new TargetOptions());
+        Assert.Throws<InvalidOperationException>(() => AgentWorker.Verify(bundle, good with { Thumbprint = new string('0', 40) }, new TargetOptions()));
+        Assert.Throws<InvalidOperationException>(() => AgentWorker.Verify(bundle, good, new TargetOptions { AllowedNames = ["*.other.test"] }));
+    }
+
+    private static CertificateGrant Grant(CertificateBundle bundle)
+        => new(Guid.NewGuid(), Guid.NewGuid(), "app", bundle.ThumbprintSha1, ["app.example.test"], DateTimeOffset.UtcNow.AddDays(90));
+
+    [Fact]
+    public void Configured_targets_are_described_for_the_portal_and_changes_are_detected()
+    {
+        var targets = new List<TargetOptions>
+        {
+            new() { Type = TargetTypes.Iis, Sites = ["Default Web Site", "Shop"] },
+            new() { Type = TargetTypes.Folder, Directory = "/etc/ssl/app", Format = "Pfx", PostCommand = new CommandOptions { Program = "/usr/bin/systemctl", Arguments = ["reload", "nginx"] } },
+        };
+        var options = new AgentOptions { Certificates = { ["app"] = targets, ["empty"] = [] } };
+
+        var configured = Assert.Single(AgentWorker.Configured(options));
+        Assert.Equal("app", configured.CertificateName);
+        Assert.Equal(["IIS: Default Web Site, Shop", "Folder: /etc/ssl/app (PFX), then: systemctl"], configured.Targets);
+
+        var before = AgentWorker.ConfigHash(targets);
+        targets[1].Format = "Pem";
+        Assert.NotEqual(before, AgentWorker.ConfigHash(targets));
+    }
+
+    [Fact]
+    public void Iis_https_bindings_are_read_from_applicationHost_config()
+    {
+        var doc = System.Xml.Linq.XDocument.Parse("""
+            <configuration>
+              <system.applicationHost>
+                <sites>
+                  <site name="Default Web Site" id="1">
+                    <bindings>
+                      <binding protocol="http" bindingInformation="*:80:" />
+                      <binding protocol="https" bindingInformation="*:443:" sslFlags="0" />
+                    </bindings>
+                  </site>
+                  <site name="Shop" id="2">
+                    <bindings>
+                      <binding protocol="https" bindingInformation="*:443:shop.example.com" sslFlags="1" />
+                      <binding protocol="https" bindingInformation="10.0.0.5:8443:" />
+                      <binding protocol="https" bindingInformation="[::1]:9443:" />
+                      <binding protocol="https" bindingInformation="*:443:ccs.example.com" sslFlags="3" />
+                    </bindings>
+                  </site>
+                  <site name="HttpOnly" id="3"><bindings><binding protocol="http" bindingInformation="*:8080:" /></bindings></site>
+                  <siteDefaults />
+                </sites>
+              </system.applicationHost>
+            </configuration>
+            """);
+        var sites = IisSites.Parse(doc);
+        Assert.Equal(["Default Web Site", "Shop", "HttpOnly"], sites.Select(s => s.Name));
+        Assert.Equal(("ipport", "0.0.0.0:443"), (sites[0].HttpsBindings[0].Kind, sites[0].HttpsBindings[0].Endpoint));
+        var shop = sites[1].HttpsBindings;
+        Assert.Equal(("hostnameport", "shop.example.com:443"), (shop[0].Kind, shop[0].Endpoint));
+        Assert.Equal(("ipport", "10.0.0.5:8443"), (shop[1].Kind, shop[1].Endpoint));
+        Assert.Equal(("ipport", "[::1]:9443"), (shop[2].Kind, shop[2].Endpoint));
+        Assert.NotNull(shop[3].Problem);
+        Assert.Empty(sites[2].HttpsBindings);
+    }
+
+    [Fact]
+    public void Iis_target_resolves_site_bindings_and_explains_sites_without_https()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, """
+                <configuration><system.applicationHost><sites>
+                  <site name="Shop"><bindings><binding protocol="https" bindingInformation="*:443:shop.example.com" sslFlags="1" /></bindings></site>
+                  <site name="Plain"><bindings><binding protocol="http" bindingInformation="*:80:" /></bindings></site>
+                </sites></system.applicationHost></configuration>
+                """);
+            var iis = new IisInstaller(new CommandRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandRunner>.Instance), file);
+            var notes = new List<string>();
+            Assert.Equal([("hostnameport", "shop.example.com:443"), ("ipport", "0.0.0.0:8443")],
+                iis.ResolveBindings(new TargetOptions { Type = TargetTypes.Iis, Sites = ["shop"], IpBindings = ["0.0.0.0:8443"] }, notes));
+            var ex = Assert.Throws<InvalidOperationException>(() => iis.ResolveBindings(new TargetOptions { Sites = ["Plain"] }, notes));
+            Assert.Contains("no https binding", ex.Message, StringComparison.Ordinal);
+            Assert.Throws<InvalidOperationException>(() => iis.ResolveBindings(new TargetOptions { Sites = ["Missing"] }, notes));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
+    [InlineData("easycert.example.internal", "https://easycert.example.internal:8443")]
+    [InlineData("10.0.0.5", "https://10.0.0.5:8443")]
+    [InlineData("10.0.0.5:9443", "https://10.0.0.5:9443")]
+    [InlineData("https://easycert.example.internal:8443/", "https://easycert.example.internal:8443")]
+    [InlineData("https://easycert.example.internal", "https://easycert.example.internal")]
+    [InlineData("fd00::5", "https://[fd00::5]:8443")]
+    [InlineData("[fd00::5]:9443", "https://[fd00::5]:9443")]
+    [InlineData("http://easycert.example.internal", null)]
+    [InlineData("https://easycert.example.internal/path", null)]
+    [InlineData("easy cert", null)]
+    [InlineData("", null)]
+    public void Server_addresses_are_normalized(string typed, string? expected)
+        => Assert.Equal(expected, ServerConnection.NormalizeServerUrl(typed));
+
+    [Fact]
+    public void Association_code_round_trips_and_rejects_garbage()
+    {
+        var fingerprint = "sha256:" + Convert.ToHexStringLower(SHA256.HashData("ca"u8));
+        var secret = AssociationCode.NewSecret();
+        var code = AssociationCode.Create(secret, fingerprint);
+        Assert.True(AssociationCode.TryParse(code, out var s, out var f));
+        Assert.Equal((secret, fingerprint), (s, f));
+        Assert.False(AssociationCode.TryParse(code[..^2], out _, out _));
+        Assert.False(AssociationCode.TryParse("EC1.short.x", out _, out _));
+        Assert.False(AssociationCode.TryParse(secret, out _, out _));
+    }
+
+    [Theory]
+    [InlineData("/usr/bin/systemctl reload nginx", new[] { "/usr/bin/systemctl", "reload", "nginx" })]
+    [InlineData("\"C:\\Program Files\\App\\restart.exe\" --now", new[] { "C:\\Program Files\\App\\restart.exe", "--now" })]
+    [InlineData("  /bin/echo 'a b'  \"\" ", new[] { "/bin/echo", "a b", "" })]
+    public void Command_lines_are_split_without_a_shell(string line, string[] expected)
+    {
+        Assert.Equal(expected, TargetText.SplitWords(line));
+        var command = TargetText.ParseCommand(line)!;
+        Assert.Equal(expected, TargetText.SplitWords(TargetText.FormatCommand(command)));
+    }
+
+    [Fact]
+    public void Config_file_edits_keep_other_settings_and_stay_compact()
+    {
+        var dir = Directory.CreateTempSubdirectory("easycert-config").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "agentsettings.json");
+            File.WriteAllText(path, """
+                {
+                  // comment
+                  "Logging": { "LogLevel": { "Default": "Warning" } },
+                  "agent": { "AllowUpdates": false, "Certificates": { "App": [ { "Type": "Folder", "Directory": "/old" } ] } }
+                }
+                """);
+            var config = ConfigFile.Load(path);
+            config.SetServer("https://easycert.test:8443", "sha256:" + new string('b', 64));
+            config.SetTargets("app", [new TargetOptions { Type = TargetTypes.Folder, Directory = "/srv/app", Format = "Pem" }]);
+            config.SetTargets("other", [new TargetOptions { Type = TargetTypes.Tomcat, Directory = "/opt/tomcat/conf", PasswordFile = "/opt/tomcat/conf/ks.pass", RemovePrevious = false }]);
+            config.Save();
+
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            Assert.Equal("Warning", (string?)json["Logging"]!["LogLevel"]!["Default"]);
+            Assert.False((bool)json["agent"]!["AllowUpdates"]!);
+            Assert.Equal("/srv/app", (string?)json["agent"]!["Certificates"]!["App"]![0]!["Directory"]);
+            Assert.Null(json["agent"]!["Certificates"]!["App"]![0]!["StoreName"]); // defaults are not written
+            Assert.False((bool)json["agent"]!["Certificates"]!["other"]![0]!["RemovePrevious"]!);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+            }
+
+            var reloaded = ConfigFile.Load(path).Options;
+            Assert.Equal("https://easycert.test:8443", reloaded.ServerUrl);
+            Assert.False(reloaded.AllowUpdates);
+            Assert.True(reloaded.Certificates["OTHER"][0].RemovePrevious is false);
+
+            config.SetTargets("APP", []);
+            Assert.Equal(["other"], config.CertificateNames);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void Console_setup_adds_a_folder_destination_for_an_allowed_certificate()
+    {
+        var dir = Directory.CreateTempSubdirectory("easycert-setup").FullName;
+        try
+        {
+            var state = Path.Combine(dir, "state");
+            new StateStore(state).Save(new AgentStateData
+            {
+                Grants = { [Guid.NewGuid()] = new GrantState { CertificateName = "app.example.test", NotAfter = DateTimeOffset.UtcNow.AddDays(60) } },
+            });
+            var path = Path.Combine(dir, "agentsettings.json");
+            var config = ConfigFile.Load(path);
+            config.SetStateDirectory(state);
+            config.Save();
+
+            var web = Path.Combine(dir, "web");
+            // The destination menu lists IIS and the Windows store first on Windows.
+            var folderChoice = OperatingSystem.IsWindows() ? "3" : "1";
+            var program = OperatingSystem.IsWindows() ? @"C:\Windows\System32\net.exe" : "/usr/bin/systemctl";
+            var input = new StringReader(string.Join('\n', "1", "a", folderChoice, web, "pfx", "", "", program + " reload nginx", "b", "q") + "\n");
+            var output = new StringWriter();
+            var registry = InstallerRegistry.CreateDefault(new CommandRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandRunner>.Instance));
+            Assert.Equal(0, new ConsoleSetup(ConfigFile.Load(path), registry, input, output).Run());
+
+            var target = Assert.Single(ConfigFile.Load(path).Options.TargetsFor("app.example.test"));
+            Assert.Equal((TargetTypes.Folder, web, "Pfx", Path.Combine(web, "certificate.pass")), (target.Type, target.Directory, target.Format, target.PasswordFile));
+            Assert.Equal(program, target.PostCommand!.Program);
+            Assert.Equal(["reload", "nginx"], target.PostCommand.Arguments);
+            Assert.Null(target.PreCommand);
+            Assert.Contains("Saved", output.ToString(), StringComparison.Ordinal);
+
+            var status = new StringWriter();
+            new ConsoleSetup(ConfigFile.Load(path), registry, new StringReader(""), status).ShowStatus();
+            Assert.Contains("waiting to be installed", status.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Install_refuses_an_invalid_association_code_before_touching_anything()
+    {
+        var prefix = Directory.CreateTempSubdirectory("easycert-install").FullName;
+        try
+        {
+            var ex = await Assert.ThrowsAsync<SetupException>(() => ServiceSetup.InstallAsync(new InstallRequest("easycert.test", "not-a-code", prefix), _ => { }, TestContext.Current.CancellationToken));
+            Assert.Contains("association code", ex.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(AgentPaths.ForThisSystem(prefix).ConfigFile));
+        }
+        finally
+        {
+            Directory.Delete(prefix, true);
+        }
+    }
+
+    [Fact]
+    public void Embedded_update_keys_are_valid_p384_keys()
+    {
+        var keys = Updater.LoadTrustedKeys();
+        Assert.NotEmpty(keys);
+        Assert.All(keys, k => Assert.Equal(384, k.KeySize));
     }
 
     [Fact]

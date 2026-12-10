@@ -161,3 +161,24 @@ svg .gridline { stroke: var(--border); }
 }
 .card > h3:first-child, .card > h2:first-child { margin-top: 0; }
 .btn-row input, .btn-row select { width: auto; flex: 1 1 240px; max-width: 420px; }
+
+/* Getting-started checklist on the dashboard */
+.getting-started { margin-bottom: 1.2rem; }
+.checklist { margin: .25rem 0 0; padding: 0; list-style: none; counter-reset: step; }
+.checklist li { counter-increment: step; display: flex; gap: .6rem; align-items: baseline; padding: .3rem 0; }
+.checklist li::before { content: counter(step); flex: none; width: 1.4rem; height: 1.4rem; line-height: 1.4rem; text-align: center; border-radius: 50%; background: var(--border); color: var(--muted); font-size: .8rem; font-weight: 600; }
+.checklist li.done { color: var(--muted); }
+.checklist li.done a { color: inherit; text-decoration: line-through; }
+.checklist li.done::before { content: "✓"; background: var(--ok-soft); color: var(--ok); }
+
+/* Windows / Linux tabs on the Servers page */
+.tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin: .75rem 0 1rem; }
+.tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: .45rem .9rem; font: inherit; color: var(--muted); cursor: pointer; }
+.tab.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+.field-inline { margin-top: .5rem; }
+.field-inline > span { display: block; font-size: .8rem; font-weight: 600; margin-bottom: .2rem; }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.table tr.subrow > td { background: var(--idle-soft); }
+.table tr.subrow h4 { margin: .2rem 0 .6rem; }

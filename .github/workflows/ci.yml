@@ -25,15 +25,21 @@ env:
 jobs:
   test:
     name: Build, tests, Pebble and end-to-end
-    runs-on: ubuntu-latest
+    # Self-hosted Linux runner while the repository is private; GitHub-hosted once public, where
+    # Actions minutes are free and a fork's pull request must not run on our own machine.
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        env:
+          # Writable without root on a self-hosted runner, and kept between runs there.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
         with:
           global-json-file: global.json
+          check-latest: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: stable
@@ -71,7 +77,9 @@ jobs:
         working-directory: tests/e2e
         run: |
           npm ci --ignore-scripts
-          npx playwright install --with-deps chromium
+          # System libraries need root: installed here when sudo works without a password, otherwise
+          # once on the self-hosted runner with: sudo npx playwright install-deps chromium
+          if sudo -n true 2>/dev/null; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
 
       - name: End-to-end (Pebble + acme-dns + core + agent + portal)
         env:
@@ -90,6 +98,8 @@ jobs:
 
   windows:
     name: Windows build and tests (agent installers)
+    # Only on main (and by hand): GitHub-hosted Windows minutes count double on private repositories.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -100,12 +110,24 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet test --project tests/EasyCert.Tests -c Release
-      - name: Single-file agent
-        run: dotnet publish src/EasyCert.Agent -c Release -r win-x64 -o publish
+      - name: Single-file agent with the Windows windows
+        run: dotnet publish src/EasyCert.Agent -c Release -f net11.0-windows -r win-x64 -o publish
+      - name: Agent smoke test (commands, and every window rendered to a PNG)
+        shell: bash
+        run: |
+          ./publish/easycert-agent.exe version
+          ./publish/easycert-agent.exe gui-selftest gui-screenshots
+          ls gui-screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: agent-windows-screenshots
+          path: gui-screenshots/
+          if-no-files-found: ignore
 
   images:
     name: Container images and image scan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -123,17 +145,20 @@ jobs:
           load: true
           tags: easycert-${{ matrix.image }}:ci
           cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          # A cache that cannot be saved (GitHub cache service unavailable) must not fail the build.
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
       - name: Smoke test (health check of the image itself)
         if: matrix.image != 'acme-dns'
+        env:
+          SMOKE: easycert-smoke-${{ matrix.image }}-${{ github.run_id }}
         run: |
-          docker run -d --name smoke -e EasyCert__AcmeDns__Zone=acme.example.test easycert-${{ matrix.image }}:ci
+          docker run -d --name "$SMOKE" -e EasyCert__AcmeDns__Zone=acme.example.test easycert-${{ matrix.image }}:ci
           for i in $(seq 1 30); do
-            status="$(docker inspect -f '{{.State.Health.Status}}' smoke)"
+            status="$(docker inspect -f '{{.State.Health.Status}}' "$SMOKE")"
             [ "$status" = healthy ] && exit 0
             sleep 3
           done
-          docker logs smoke; exit 1
+          docker logs "$SMOKE"; exit 1
       - name: Scan image (Trivy, blocking)
         # The OS packages are cut from the Ubuntu archive at build time, so a fix published by
         # Ubuntu is already in the image: anything fixable that is still found is a real problem.
@@ -143,11 +168,21 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+      - name: Clean up (self-hosted runners keep containers and images)
+        if: always()
+        env:
+          SMOKE: easycert-smoke-${{ matrix.image }}-${{ github.run_id }}
+        run: |
+          docker rm -f "$SMOKE" >/dev/null 2>&1 || true
+          docker image rm -f easycert-${{ matrix.image }}:ci >/dev/null 2>&1 || true
 
   security:
     name: Secret and vulnerability scan
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks lists the pull request's commits
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -172,7 +207,7 @@ jobs:
     name: Dependency review
     # Needs the dependency graph: available on public repositories (private ones need GitHub Code Security).
     if: github.event_name == 'pull_request' && !github.event.repository.private
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

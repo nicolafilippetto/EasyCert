@@ -3,14 +3,17 @@ using EasyCert.Crypto;
 
 namespace EasyCert.Agent.Installers;
 
-public sealed record InstallContext(string ActionName, ActionOptions Action, DeploymentAssignment Assignment, CertificateMaterial Material, CertificateBundle Bundle);
+public sealed record InstallContext(TargetOptions Target, CertificateGrant Grant, CertificateMaterial Material, CertificateBundle Bundle)
+{
+    public PathGuard Guard { get; } = PathGuard.ForTarget(Target);
+}
 
 public interface IInstaller
 {
     string Type { get; }
 
-    /// <summary>Validates configuration at start-up; returns problems (empty if fine).</summary>
-    IEnumerable<string> Validate(string actionName, ActionOptions action);
+    /// <summary>Checks a target's settings; returns problems (empty if fine). <paramref name="label"/> prefixes messages.</summary>
+    IEnumerable<string> Validate(string label, TargetOptions target);
 
     /// <summary>Installs the certificate. Returns a short human readable result.</summary>
     Task<string> InstallAsync(InstallContext ctx, CancellationToken ct);

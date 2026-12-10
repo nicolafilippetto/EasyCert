@@ -13,9 +13,9 @@
 <div class="alert warn">Emergency access only. This sign-in is recorded and an alert email is sent immediately.</div>
 <ErrorAlert Message="@error" />
 
-@if (!BreakGlassAccount.Enabled)
+@if (!enabled)
 {
-    <p class="muted">The break-glass account is not configured on this installation.</p>
+    <p class="muted">The break-glass account has no password yet: it is set by the first-run setup, or by an administrator on the Users page.</p>
 }
 else
 {
@@ -36,11 +36,16 @@ else
 
 @code {
     private string? error;
+    private bool enabled;
 
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
     [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
 
-    protected override void OnInitialized() => Input ??= new();
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        enabled = await BreakGlassAccount.IsEnabledAsync(UserManager);
+    }
 
     private async Task SignIn()
     {
@@ -51,7 +56,7 @@ else
             return;
         }
 
-        if (!BreakGlassAccount.Verify(Input.UserName ?? "", Input.Password ?? ""))
+        if (!await BreakGlassAccount.VerifyAsync(UserManager, Input.UserName ?? "", Input.Password ?? ""))
         {
             Logger.LogWarning("Failed break-glass sign-in from {Ip}", ip);
             error = "Invalid credentials.";

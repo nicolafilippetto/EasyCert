@@ -6,10 +6,7 @@
     }
   },
   "Agent": {
-    "ServerUrl": "https://easycert.example.internal:8443",
-    "CaFingerprint": "sha256:paste-the-fingerprint-shown-in-the-portal",
-    "AllowedPaths": [],
     "AllowUpdates": true,
-    "Actions": {}
+    "Certificates": {}
   }
 }

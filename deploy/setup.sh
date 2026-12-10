@@ -20,12 +20,12 @@ done
 mkdir -p secrets data/acme-dns
 chmod 700 secrets
 umask 022
-if [[ ! -s secrets/breakglass_password ]]; then
-  head -c 33 /dev/urandom | base64 | tr -d '\n/+=' >secrets/breakglass_password
-  echo "Generated the break-glass password in deploy/secrets/breakglass_password: store it in your password vault."
+if [[ ! -s secrets/master_key ]]; then
+  head -c 48 /dev/urandom | base64 | tr -d '\n' >secrets/master_key
+  echo "Generated the master key in deploy/secrets/master_key. It encrypts every secret EasyCert stores:"
+  echo "  keep a copy in your password vault, apart from the backups. Without it a backup cannot be restored."
 fi
-[[ -f secrets/smtp_password ]] || : >secrets/smtp_password
-chmod 644 secrets/breakglass_password secrets/smtp_password
+chmod 644 secrets/master_key
 
 sed -e "s/__ACMEDNS_ZONE__/${ACMEDNS_ZONE}/g" \
     -e "s/__ACMEDNS_PUBLIC_IP__/${ACMEDNS_PUBLIC_IP}/g" \
@@ -37,7 +37,8 @@ cat <<MSG
 Ready. Next steps:
   1. In the parent DNS zone create:  ${ACMEDNS_ZONE}. NS ${ACMEDNS_ZONE}.   and   ${ACMEDNS_ZONE}. A ${ACMEDNS_PUBLIC_IP}
      and allow UDP/TCP 53 from the Internet to this host. Keep 443 and 8443 internal.
-  2. Put the SMTP password (if any) in deploy/secrets/smtp_password.
-  3. docker compose up -d
-  4. Open https://${EASYCERT_HOSTNAME}/Account/BreakGlass, sign in as "breakglass" and invite the first administrator.
+  2. docker compose up -d
+  3. docker compose logs web | grep "setup code"
+     then open https://${EASYCERT_HOSTNAME}/setup, enter the code and create the first administrator.
+     Store the break-glass password it shows in your password vault: it is shown only once.
 MSG

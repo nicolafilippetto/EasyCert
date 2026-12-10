@@ -4,6 +4,10 @@ public sealed class InstallerRegistry(IEnumerable<IInstaller> installers)
 {
     private readonly Dictionary<string, IInstaller> _byType = installers.ToDictionary(i => i.Type, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>All installers, for the setup screens and the commands that run without the service host.</summary>
+    public static InstallerRegistry CreateDefault(CommandRunner runner)
+        => new([new FolderInstaller(), new TomcatInstaller(), new WindowsStoreInstaller(), new IisInstaller(runner)]);
+
     public IInstaller? Find(string type) => _byType.GetValueOrDefault(type);
 
     public IEnumerable<string> Types => _byType.Keys;
@@ -22,30 +26,54 @@ public sealed class InstallerRegistry(IEnumerable<IInstaller> installers)
             problems.Add("Agent:CaFingerprint is required.");
         }
 
-        foreach (var (name, action) in options.Actions)
+        foreach (var (name, targets) in options.Certificates)
         {
-            if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9._-]{1,64}$"))
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 200)
             {
-                problems.Add($"Action name \"{name}\" may only contain letters, digits, '.', '_' and '-'.");
+                problems.Add($"Certificate name \"{name}\" is not valid.");
             }
 
-            var installer = Find(action.Type);
-            if (installer is null)
+            for (var i = 0; i < targets.Count; i++)
             {
-                problems.Add($"Action {name}: unknown Type \"{action.Type}\" (known: {string.Join(", ", Types)}).");
-                continue;
-            }
-
-            problems.AddRange(installer.Validate(name, action));
-            foreach (var command in new[] { action.PreCommand, action.PostCommand })
-            {
-                if (command is not null && !Path.IsPathFullyQualified(command.Program))
-                {
-                    problems.Add($"Action {name}: command programs must be absolute paths ({command.Program}).");
-                }
+                problems.AddRange(ValidateTarget($"{name} #{i + 1}", targets[i], options.AllowedPaths));
             }
         }
 
         return problems;
+    }
+
+    public IEnumerable<string> ValidateTarget(string label, TargetOptions target, IReadOnlyCollection<string> allowedPaths)
+    {
+        var installer = Find(target.Type);
+        if (installer is null)
+        {
+            yield return $"{label}: unknown Type \"{target.Type}\" (known: {string.Join(", ", Types)}).";
+            yield break;
+        }
+
+        foreach (var p in installer.Validate(label, target))
+        {
+            yield return p;
+        }
+
+        if (allowedPaths.Count > 0)
+        {
+            var allowed = new PathGuard(allowedPaths);
+            foreach (var path in new[] { target.Directory, target.PasswordFile })
+            {
+                if (!string.IsNullOrWhiteSpace(path) && !allowed.IsAllowed(path))
+                {
+                    yield return $"{label}: {path} is not inside AllowedPaths.";
+                }
+            }
+        }
+
+        foreach (var command in new[] { target.PreCommand, target.PostCommand })
+        {
+            if (command is not null && !Path.IsPathFullyQualified(command.Program))
+            {
+                yield return $"{label}: command programs must be absolute paths ({command.Program}).";
+            }
+        }
     }
 }

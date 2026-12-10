@@ -8,7 +8,7 @@ using EasyCert.Core.Endpoints;
 using EasyCert.Core.Security;
 using EasyCert.Core.Services;
 using EasyCert.Crypto;
-using Microsoft.AspNetCore.DataProtection;
+using EasyCert.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -25,9 +25,7 @@ var options = builder.Configuration.GetSection(CoreOptions.Section).Get<CoreOpti
 builder.Services.Configure<CoreOptions>(builder.Configuration.GetSection(CoreOptions.Section));
 Directory.CreateDirectory(options.DataDirectory);
 
-builder.Services.AddDataProtection()
-    .SetApplicationName("EasyCert.Core")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataDirectory, "keys")));
+builder.Services.AddEasyCertDataProtection("EasyCert.Core", options.DataDirectory, options.MasterKeyFile);
 
 builder.Services.AddDbContext<CoreDbContext>(o => o.UseSqlite($"Data Source={Path.Combine(options.DataDirectory, "easycert.db")}"));
 
@@ -35,9 +33,11 @@ builder.Services.AddSingleton(KeyAlgorithms.Default);
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddSingleton<ApiToken>();
 builder.Services.AddSingleton<AgentCa>();
+builder.Services.AddSingleton<EasyCert.Core.Agents.AgentPackages>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<AlertService>();
+builder.Services.AddScoped<NotificationSettingsStore>();
 builder.Services.AddScoped<AcmeDnsSolver>();
 builder.Services.AddScoped<AcmeService>();
 builder.Services.AddScoped<CertificateRenewer>();
@@ -70,6 +70,9 @@ builder.WebHost.ConfigureKestrel(k =>
 {
     k.AddServerHeader = false;
 
+    // Nothing EasyCert receives comes close: refuse large bodies early.
+    k.Limits.MaxRequestBodySize = 1024 * 1024;
+
     // Internal admin API for the portal (Docker network only).
     k.ListenAnyIP(options.AdminPort);
 
@@ -96,6 +99,7 @@ builder.WebHost.ConfigureKestrel(k =>
 });
 
 var app = builder.Build();
+DataProtectionSetup.LogKeyRingProtection(app.Logger, options.DataDirectory, options.MasterKeyFile);
 
 using (var scope = app.Services.CreateScope())
 {

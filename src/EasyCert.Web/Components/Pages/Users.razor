@@ -5,6 +5,7 @@
 @inject UserManager<PortalUser> UserManager
 @inject Invitations Invitations
 @inject NavigationManager Nav
+@inject EasyCert.Web.Services.BreakGlass BreakGlassAccount
 
 <PageTitle>Users · EasyCert</PageTitle>
 
@@ -40,6 +41,13 @@
             <div class="codebox" style="margin-top:.5rem"><code>@inviteLink</code><button class="btn small" data-copy="@inviteLink">Copy</button></div>
         </div>
     }
+    @if (breakGlassPassword is not null)
+    {
+        <div class="alert warn" style="margin-top:1rem">
+            New break-glass password (user <strong>@BreakGlassAccount.UserName</strong>). Store it in your password vault now: it is not shown again.
+            <div class="codebox" style="margin-top:.5rem"><code id="breakglass-password">@breakGlassPassword</code><button class="btn small" data-copy="@breakGlassPassword">Copy</button></div>
+        </div>
+    }
 </div>
 
 <div class="card">
@@ -54,7 +62,7 @@
                     <td>
                         @if (u.User.IsBreakGlass)
                         {
-                            <span class="small muted">password (emergency)</span>
+                            <span class="small muted">@(BreakGlassAccount.ManagedByFile ? "password (secret file)" : u.User.PasswordHash is null ? "no password" : "password (emergency)")</span>
                         }
                         else if (u.Passkeys == 0)
                         {
@@ -67,6 +75,17 @@
                     </td>
                     <td class="small"><Time Value="u.User.LastSignInAt" /></td>
                     <td class="actions">
+                        @if (u.User.IsBreakGlass && !BreakGlassAccount.ManagedByFile && u.User.Id != currentUserId)
+                        {
+                            @if (confirm == u.User.Id)
+                            {
+                                <button class="btn small danger" disabled="@Busy" @onclick="NewBreakGlassPassword">Confirm: replace the password</button>
+                            }
+                            else
+                            {
+                                <button class="btn small" @onclick="() => confirm = u.User.Id">New password</button>
+                            }
+                        }
                         @if (!u.User.IsBreakGlass && u.User.Id != currentUserId)
                         {
                             <button class="btn small" disabled="@Busy" @onclick="() => Reinvite(u.User)">New invitation</button>
@@ -91,6 +110,7 @@
     private List<(PortalUser User, IList<string> Roles, int Passkeys)> users = [];
     private FormModel form = new();
     private string? inviteLink;
+    private string? breakGlassPassword;
     private string? confirm;
     private string? currentUserId;
 
@@ -118,6 +138,7 @@
         }
 
         await UserManager.AddToRoleAsync(user, form.Role);
+        breakGlassPassword = null;
         inviteLink = Link(await Invitations.IssueAsync(user));
         await Core.SecurityEventAsync(new SecurityEventRequest("user-invited", CurrentName, null, $"{user.UserName} ({form.Role})"));
         form = new();
@@ -131,6 +152,7 @@
         }
 
         await UserManager.UpdateSecurityStampAsync(user);
+        breakGlassPassword = null;
         inviteLink = Link(await Invitations.IssueAsync(user));
         await Core.SecurityEventAsync(new SecurityEventRequest("user-reinvited", CurrentName, null, user.UserName));
     }, $"New invitation for {user.UserName}: their old passkeys were removed.");
@@ -142,6 +164,17 @@
             await UserManager.DeleteAsync(user);
             await Core.SecurityEventAsync(new SecurityEventRequest("user-removed", CurrentName, null, user.UserName));
         }, $"{user.UserName} removed.");
+        confirm = null;
+    }
+
+    private async Task NewBreakGlassPassword()
+    {
+        await ActAsync(async () =>
+        {
+            inviteLink = null;
+            breakGlassPassword = await BreakGlassAccount.ResetPasswordAsync(UserManager);
+            await Core.SecurityEventAsync(new SecurityEventRequest("break-glass-password-changed", CurrentName, null, "New break-glass password generated in the portal"));
+        }, "The break-glass password was replaced.");
         confirm = null;
     }
 

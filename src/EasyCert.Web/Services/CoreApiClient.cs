@@ -40,6 +40,17 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
     public Task DeleteDeploymentAsync(Guid id) => SendAsync(HttpMethod.Delete, $"deployments/{id}");
 
     public Task<List<AgentDto>> AgentsAsync() => GetAsync<List<AgentDto>>("agents");
+    public Task<List<AgentPackageDto>> AgentPackagesAsync() => GetAsync<List<AgentPackageDto>>("agent-packages");
+
+    /// <summary>Streams an agent package from the core; the caller disposes the response.</summary>
+    public async Task<HttpResponseMessage> DownloadAgentPackageAsync(string fileName, string actor, CancellationToken ct)
+    {
+        _token ??= (await File.ReadAllTextAsync(options.Value.CoreApiTokenFile, ct)).Trim();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/admin/agent-packages/" + Uri.EscapeDataString(fileName));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        request.Headers.Add("X-EasyCert-Actor", actor);
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
     public Task<List<DeploymentDto>> AgentDeploymentsAsync(Guid id) => GetAsync<List<DeploymentDto>>($"agents/{id}/deployments");
     public Task ApproveAgentAsync(Guid id) => SendAsync(HttpMethod.Post, $"agents/{id}/approve");
     public Task DisableAgentAsync(Guid id) => SendAsync(HttpMethod.Post, $"agents/{id}/disable");
@@ -49,6 +60,10 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
     public Task<List<EnrollmentTokenDto>> EnrollmentTokensAsync() => GetAsync<List<EnrollmentTokenDto>>("enrollment-tokens");
     public Task<CreatedEnrollmentToken> CreateEnrollmentTokenAsync(CreateEnrollmentTokenRequest r) => SendAsync<CreatedEnrollmentToken>(HttpMethod.Post, "enrollment-tokens", r);
     public Task DeleteEnrollmentTokenAsync(Guid id) => SendAsync(HttpMethod.Delete, $"enrollment-tokens/{id}");
+
+    public Task<NotificationSettingsDto> NotificationSettingsAsync() => GetAsync<NotificationSettingsDto>("settings/notifications");
+    public Task<NotificationSettingsDto> UpdateNotificationSettingsAsync(UpdateNotificationSettingsRequest r) => SendAsync<NotificationSettingsDto>(HttpMethod.Put, "settings/notifications", r);
+    public Task<TestEmailResult> TestEmailAsync(TestEmailRequest r) => SendAsync<TestEmailResult>(HttpMethod.Post, "settings/notifications/test", r);
 
     public Task<List<AuditEventDto>> AuditAsync(int take = 300) => GetAsync<List<AuditEventDto>>($"audit?take={take}");
 

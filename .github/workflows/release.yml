@@ -20,7 +20,9 @@ env:
 jobs:
   agents:
     name: Agent binaries and signed update
-    runs-on: ubuntu-latest
+    # Self-hosted Linux runner while the repository is private; GitHub-hosted once public, where
+    # Actions minutes are free and a fork's pull request must not run on our own machine.
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     timeout-minutes: 20
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -29,8 +31,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        env:
+          # Writable without root on a self-hosted runner, and kept between runs there.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
         with:
           global-json-file: global.json
+          check-latest: false
       - id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - name: Tests
@@ -39,21 +45,24 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          # Windows builds include the installation and management windows (net11.0-windows).
           for rid in win-x64 win-arm64 linux-x64 linux-arm64; do
-            dotnet publish src/EasyCert.Agent -c Release -r "$rid" -p:Version="$VERSION" -o "out/$rid"
-            ext=""; [[ $rid == win-* ]] && ext=".exe"
+            tfm=net11.0; ext=""
+            [[ $rid == win-* ]] && { tfm=net11.0-windows; ext=".exe"; }
+            dotnet publish src/EasyCert.Agent -c Release -f "$tfm" -r "$rid" -p:Version="$VERSION" -o "out/$rid"
             install -D "out/$rid/easycert-agent$ext" "packages/easycert-agent-$rid$ext"
           done
-          cp src/EasyCert.Agent/agentsettings.json deploy/agent/* packages/
       - name: Sign the update manifest
         env:
           VERSION: ${{ steps.version.outputs.version }}
           AGENT_UPDATE_SIGNING_KEY: ${{ secrets.AGENT_UPDATE_SIGNING_KEY }}
         run: |
+          # The packages always go into the core image: the portal offers them for download and the
+          # one-line Linux installation fetches them. The signed manifest (self-update) only with the key.
           if [ -z "$AGENT_UPDATE_SIGNING_KEY" ]; then
             echo "::warning::AGENT_UPDATE_SIGNING_KEY is not set: agents of this release cannot self-update to it."
             mkdir -p agent-updates
-            echo "No signed agent update in this release." > agent-updates/README.txt
+            cp packages/easycert-agent-* agent-updates/
             exit 0
           fi
           key="$RUNNER_TEMP/update-signing-key.pem"
@@ -74,7 +83,7 @@ jobs:
   images:
     name: Image ${{ matrix.image }}
     needs: agents
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -154,7 +163,7 @@ jobs:
   release:
     name: GitHub release
     needs: [agents, images]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
     permissions:
       contents: write
       id-token: write

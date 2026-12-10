@@ -7,9 +7,9 @@ namespace EasyCert.Contracts;
 /// Agent protocol, version 1. The agent always initiates the connection (outbound only) and,
 /// after enrollment, authenticates with a client certificate issued by the EasyCert agent CA.
 ///
-/// The server never sends commands, paths or scripts: it only says "certificate X should be
-/// installed with the action named Y". What action Y does is defined exclusively in the agent's
-/// local configuration file.
+/// The server never sends commands, paths or scripts: it only says which certificates this server
+/// may receive. Where and how each one is installed (IIS sites, folders, formats, commands) is
+/// decided exclusively in the agent's local configuration, on the server itself.
 /// </summary>
 public static class AgentApi
 {
@@ -19,10 +19,19 @@ public static class AgentApi
     /// <summary>The agent CA certificate (PEM); public, the agent checks it against its pinned fingerprint.</summary>
     public const string CaCertificate = Prefix + "/ca.pem";
     public const string Heartbeat = Prefix + "/heartbeat";
-    public const string Material = Prefix + "/deployments/{0}/material";
+    public const string Material = Prefix + "/grants/{0}/material";
     public const string RenewIdentity = Prefix + "/identity/renew";
     public const string UpdateManifest = Prefix + "/update/manifest";
     public const string UpdatePackage = Prefix + "/update/package/{0}";
+
+    /// <summary>One-line Linux installation: a shell script with the server address and association code inside.</summary>
+    public const string InstallScript = Prefix + "/install/{0}";
+
+    /// <summary>Agent packages (public: the same files as the release).</summary>
+    public const string Download = Prefix + "/download/{0}";
+
+    /// <summary>Default port of the agent endpoint.</summary>
+    public const int DefaultPort = 8443;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -43,29 +52,38 @@ public sealed record EnrollRequest(string Token, string CsrPem, string Hostname,
 
 public sealed record EnrollResponse(Guid AgentId, string ClientCertificatePem, string CaCertificatePem, AgentState State);
 
-/// <summary>An installation action the agent has configured locally (name and type only, never its details).</summary>
-public sealed record AgentActionInfo(string Name, string Type, string? Description);
+/// <summary>
+/// A certificate the server is configured to install, with a short description of each local target
+/// (e.g. "IIS: Default Web Site"). Informational only: shown in the portal.
+/// </summary>
+public sealed record ConfiguredCertificate(string CertificateName, IReadOnlyList<string> Targets);
 
-public sealed record DeploymentReport(Guid DeploymentId, string Thumbprint, bool Success, string Message, DateTimeOffset At);
+public sealed record DeploymentReport(Guid GrantId, string Thumbprint, bool Success, string Message, DateTimeOffset At);
 
 public sealed record HeartbeatRequest(
     string AgentVersion,
     string Hostname,
     string OsDescription,
-    IReadOnlyList<AgentActionInfo> Actions,
+    IReadOnlyList<ConfiguredCertificate> Configured,
     IReadOnlyList<DeploymentReport> Reports);
 
-/// <summary>Desired state: certificate <paramref name="Thumbprint"/> installed through local action <paramref name="Action"/>.</summary>
-public sealed record DeploymentAssignment(Guid DeploymentId, Guid CertificateId, string CertificateName, string Thumbprint, string Action);
+/// <summary>A certificate this server may receive (granted in the portal), with its current version.</summary>
+public sealed record CertificateGrant(
+    Guid GrantId,
+    Guid CertificateId,
+    string CertificateName,
+    string Thumbprint,
+    IReadOnlyList<string> DnsNames,
+    DateTimeOffset NotAfter);
 
 public sealed record HeartbeatResponse(
     AgentState State,
-    IReadOnlyList<DeploymentAssignment> Deployments,
+    IReadOnlyList<CertificateGrant> Grants,
     int PollSeconds,
     AgentUpdateInfo? Update);
 
 public sealed record CertificateMaterial(
-    Guid DeploymentId,
+    Guid GrantId,
     Guid CertificateId,
     string Thumbprint,
     string FullChainPem,

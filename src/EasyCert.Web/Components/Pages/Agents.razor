@@ -5,7 +5,7 @@
 <div class="page-head">
     <div>
         <h1>Servers</h1>
-        <p>Each server runs the EasyCert agent. It connects out to EasyCert over mutual TLS and only runs the actions defined in its own local configuration.</p>
+        <p>Each server runs the EasyCert agent. It connects out to EasyCert over mutual TLS, receives only the certificates allowed here and installs them where its own local configuration says.</p>
     </div>
     @if (IsAdmin)
     {
@@ -20,7 +20,7 @@
         <h3>Add a server</h3>
         @if (created is null)
         {
-            <p>Create a single-use enrollment token, then run the agent on the server with it. The server appears below as <em>waiting for approval</em>.</p>
+            <p>Create a single-use association code, then install the agent on the server with it. The server appears below as <em>waiting for approval</em>.</p>
             <div class="btn-row">
                 <input @bind="tokenDescription" placeholder="Description, e.g. web01" style="min-width:260px" />
                 <select @bind="tokenHours">
@@ -28,23 +28,56 @@
                     <option value="24">valid 24 hours</option>
                     <option value="168">valid 7 days</option>
                 </select>
-                <button class="btn primary" disabled="@Busy" @onclick="CreateToken">Create token</button>
+                <button class="btn primary" disabled="@Busy" @onclick="CreateToken">Create association code</button>
             </div>
         }
         else
         {
-            <div class="alert warn">The token is shown only once. It can be used one time, until @created.Token.ExpiresAt.ToString("yyyy-MM-dd HH:mm 'UTC'").</div>
-            <ol class="steps">
-                <li>Install the agent on the server (see the documentation) and put these two values in its <code>agentsettings.json</code>:
-                    <div class="codebox"><code>"ServerUrl": "@created.AgentEndpoint",</code><button class="btn small" data-copy="@created.AgentEndpoint">Copy</button></div>
-                    <div class="codebox"><code>"CaFingerprint": "@created.CaFingerprint",</code><button class="btn small" data-copy="@created.CaFingerprint">Copy</button></div>
-                </li>
-                <li>Define the actions the server allows (where and how certificates are installed) in the same file.</li>
-                <li>Enroll:
-                    <div class="codebox"><code>easycert-agent enroll --token @created.Secret</code><button class="btn small" data-copy="@($"easycert-agent enroll --token {created.Secret}")">Copy</button></div>
-                </li>
-                <li>Check the fingerprint the agent prints, then approve the server here.</li>
-            </ol>
+            <div class="alert warn">Shown only once. It works for one server, until @created.Token.ExpiresAt.ToString("yyyy-MM-dd HH:mm 'UTC'").</div>
+            <div class="tabs">
+                <button class="tab @(platform == "windows" ? "active" : "")" @onclick='() => platform = "windows"'>Windows</button>
+                <button class="tab @(platform == "linux" ? "active" : "")" @onclick='() => platform = "linux"'>Linux</button>
+            </div>
+            @if (platform == "windows")
+            {
+                <ol class="steps">
+                    <li>Download the agent and copy it to the server:
+                        @if (WindowsPackages.Count == 0)
+                        {
+                            <div class="small muted">This installation has no agent packages (they are part of the release images): download <code>easycert-agent-win-x64.exe</code> from the project's releases.</div>
+                        }
+                        else
+                        {
+                            <div class="btn-row" style="margin-top:.4rem">
+                                @foreach (var pkg in WindowsPackages)
+                                {
+                                    <a class="btn" href="downloads/agent/@pkg.FileName" download>⬇ @pkg.FileName <span class="small muted">(@(pkg.Size / 1048576) MB)</span></a>
+                                }
+                            </div>
+                            <div class="small muted">SHA-256 @string.Join(", ", WindowsPackages.Select(p => $"{p.Runtime}: {p.Sha256}"))</div>
+                        }
+                    </li>
+                    <li>Run it on the server as an administrator and enter:
+                        <div class="field-inline"><span>Server address</span><div class="codebox"><code id="server-address">@created.ServerAddress</code><button class="btn small" data-copy="@created.ServerAddress">Copy</button></div></div>
+                        <div class="field-inline"><span>Association code</span><div class="codebox"><code id="association-code">@created.AssociationCode</code><button class="btn small" data-copy="@created.AssociationCode">Copy</button></div></div>
+                        <div class="small muted">The agent checks that it is talking to this EasyCert, installs itself as a service and starts.</div>
+                    </li>
+                    <li>Or install it silently (for example from a deployment tool), as an administrator:
+                        <div class="codebox"><code>@SilentCommand</code><button class="btn small" data-copy="@SilentCommand">Copy</button></div>
+                    </li>
+                </ol>
+            }
+            else
+            {
+                <ol class="steps">
+                    <li>On the server, run as root:
+                        <div class="codebox"><code id="linux-command">@created.LinuxCommand</code><button class="btn small" data-copy="@created.LinuxCommand">Copy</button></div>
+                        <div class="small muted">It downloads the agent from this EasyCert (whose key is pinned in the command), verifies it, installs it as a systemd service and associates the server. Needs <code>curl</code>.</div>
+                    </li>
+                </ol>
+            }
+            <p class="small">Then approve the server below and choose which certificates it may receive. Where each certificate goes is chosen on the server:
+                the <strong>EasyCert Agent</strong> window on Windows, <code>sudo easycert-agent setup</code> on Linux.</p>
             <button class="btn" @onclick="() => { created = null; showAdd = false; }">Done</button>
         }
     </div>
@@ -64,7 +97,7 @@ else
     {
         <div class="card" style="border-color:var(--warn)">
             <h3>Waiting for approval</h3>
-            <p class="small muted">Approve only servers you have just enrolled yourself. A server cannot receive certificates until it is approved.</p>
+            <p class="small muted">Approve only servers you have just installed yourself. A server cannot receive certificates until it is approved.</p>
             <table class="table">
                 <thead><tr><th>Name</th><th>Host</th><th>OS / version</th><th>Enrolled</th><th></th></tr></thead>
                 <tbody>
@@ -92,12 +125,12 @@ else
     <div class="card">
         @if (agents.Count == pending.Count)
         {
-            <p class="empty">No servers yet. Use <em>Add a server</em> to enroll the first one.</p>
+            <p class="empty">No servers yet. Use <em>Add a server</em> to install the first one.</p>
         }
         else
         {
             <table class="table">
-                <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th>Actions offered</th><th>Installations</th><th></th></tr></thead>
+                <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th>Certificates</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var a in agents.Where(a => a.State != "Pending"))
                     {
@@ -129,19 +162,19 @@ else
                             </td>
                             <td class="small"><Time Value="a.LastSeenAt" /></td>
                             <td>
-                                @foreach (var x in a.Actions)
+                                @foreach (var g in a.Grants)
                                 {
-                                    <span class="chip" title="@x.Description">@x.Name · @x.Type</span>
+                                    <span class="chip @GrantClass(g)" title="@GrantTitle(g)">@g.CertificateName</span>
                                 }
-                                @if (a.Actions.Count == 0)
+                                @if (a.Grants.Count == 0)
                                 {
-                                    <span class="small muted">none configured</span>
+                                    <span class="small muted">none allowed</span>
                                 }
                             </td>
-                            <td>@a.DeploymentCount @if (a.FailedDeployments > 0) { <span class="badge bad">@a.FailedDeployments failed</span> }</td>
                             <td class="actions">
                                 @if (IsAdmin)
                                 {
+                                    <button class="btn small" @onclick="() => expanded = expanded == a.Id ? null : a.Id">Certificates</button>
                                     <button class="btn small" @onclick="() => { renaming = a.Id; newName = a.Name; }">Rename</button>
                                     @if (a.State == "Disabled")
                                     {
@@ -162,6 +195,59 @@ else
                                 }
                             </td>
                         </tr>
+                        @if (expanded == a.Id)
+                        {
+                            <tr class="subrow">
+                                <td colspan="5">
+                                    <h4>Certificates @a.Name may receive</h4>
+                                    @if (a.Grants.Count > 0)
+                                    {
+                                        <table class="table small">
+                                            <thead><tr><th>Certificate</th><th>Installed on the server at</th><th>Status</th><th></th></tr></thead>
+                                            <tbody>
+                                                @foreach (var g in a.Grants)
+                                                {
+                                                    <tr>
+                                                        <td><a href="certificates/@g.CertificateId">@g.CertificateName</a></td>
+                                                        <td>
+                                                            @if (g.Configured)
+                                                            {
+                                                                @foreach (var t in g.Targets) { <div>@t</div> }
+                                                            }
+                                                            else
+                                                            {
+                                                                <span class="muted">not chosen yet on the server</span>
+                                                            }
+                                                        </td>
+                                                        <td><GrantStatus Grant="g" /></td>
+                                                        <td class="actions"><button class="btn small" disabled="@Busy" @onclick="() => RemoveGrant(g)">Remove</button></td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    }
+                                    @{ var available = certificates.Where(c => a.Grants.All(g => g.CertificateId != c.Id)).ToList(); }
+                                    @if (a.State != "Approved")
+                                    {
+                                        <p class="small muted">Enable the server to allow certificates.</p>
+                                    }
+                                    else if (available.Count > 0)
+                                    {
+                                        <div class="btn-row">
+                                            <select @bind="grantCertificate" style="min-width:280px">
+                                                <option value="">Choose a certificate…</option>
+                                                @foreach (var c in available)
+                                                {
+                                                    <option value="@c.Id">@c.Name (@string.Join(", ", c.DnsNames))</option>
+                                                }
+                                            </select>
+                                            <button class="btn primary small" disabled="@(Busy || string.IsNullOrEmpty(grantCertificate))" @onclick="() => AddGrant(a)">Allow</button>
+                                        </div>
+                                    }
+                                    <p class="hint">EasyCert only decides which certificates a server may receive. Where and how it installs them is chosen on the server.</p>
+                                </td>
+                            </tr>
+                        }
                     }
                 </tbody>
             </table>
@@ -171,7 +257,7 @@ else
     @if (IsAdmin && tokens.Any(t => t.UsedAt is null && t.ExpiresAt > DateTimeOffset.UtcNow))
     {
         <div class="card">
-            <h3>Unused enrollment tokens</h3>
+            <h3>Unused association codes</h3>
             <table class="table">
                 <thead><tr><th>Description</th><th>Created</th><th>Expires</th><th></th></tr></thead>
                 <tbody>
@@ -194,6 +280,11 @@ else
     private List<AgentDto>? agents;
     private List<EnrollmentTokenDto> tokens = [];
     private CreatedEnrollmentToken? created;
+    private List<AgentPackageDto> packages = [];
+    private List<CertificateDto> certificates = [];
+    private string platform = "windows";
+    private Guid? expanded;
+    private string? grantCertificate;
     private bool showAdd;
     private string tokenDescription = "";
     private int tokenHours = 24;
@@ -207,12 +298,35 @@ else
         if (IsAdmin)
         {
             tokens = await Core.EnrollmentTokensAsync();
+            certificates = await Core.CertificatesAsync();
         }
     }
+
+    private List<AgentPackageDto> WindowsPackages => packages.Where(p => p.Runtime.StartsWith("win-", StringComparison.Ordinal)).ToList();
+
+    private string SilentCommand => created is null ? "" : $"{(WindowsPackages.FirstOrDefault()?.FileName ?? "easycert-agent-win-x64.exe")} install --server {created.ServerAddress} --code {created.AssociationCode} --quiet";
+
+    private static string GrantClass(DeploymentDto g) => g.LastSuccess == false ? "bad" : g.UpToDate ? "ok" : g.Configured ? "" : "warn";
+
+    private static string GrantTitle(DeploymentDto g) => g.LastSuccess == false ? "Installation failed: " + g.LastMessage
+        : g.UpToDate ? "Installed: " + string.Join("; ", g.Targets)
+        : g.Configured ? "Waiting for the server" : "Not configured on the server yet";
+
+    private Task AddGrant(AgentDto a) => ActAsync(async () =>
+    {
+        if (Guid.TryParse(grantCertificate, out var certificateId))
+        {
+            await Core.CreateDeploymentAsync(new CreateDeploymentRequest(a.Id, certificateId));
+            grantCertificate = null;
+        }
+    }, "Allowed. Choose where to install it on the server.");
+
+    private Task RemoveGrant(DeploymentDto g) => ActAsync(() => Core.DeleteDeploymentAsync(g.Id), $"{g.AgentName} may no longer receive {g.CertificateName}. Installed copies are left in place.");
 
     private Task CreateToken() => ActAsync(async () =>
     {
         created = await Core.CreateEnrollmentTokenAsync(new CreateEnrollmentTokenRequest(string.IsNullOrWhiteSpace(tokenDescription) ? "server" : tokenDescription.Trim(), tokenHours));
+        packages = await Core.AgentPackagesAsync();
         tokenDescription = "";
     });
 

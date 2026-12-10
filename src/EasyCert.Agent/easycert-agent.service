@@ -11,8 +11,9 @@ Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
 # Exit code 3 after a signed self-update: start the new binary.
 Restart=always
 RestartSec=10
-# Runs as root because post-install commands (e.g. reloading a web server) usually need it.
-# What it may write and run is limited by agentsettings.json (AllowedPaths, actions).
+# Installed by "easycert-agent install". Runs as root because the commands run after installing a
+# certificate (e.g. reloading a web server) usually need it. What it writes and runs is decided only by
+# /etc/easycert-agent/agentsettings.json (readable and writable by root only).
 NoNewPrivileges=false
 PrivateTmp=true
 ProtectHome=read-only

@@ -3,9 +3,14 @@
 @inject UserManager<PortalUser> UserManager
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<Login> Logger
+@inject FirstRunSetup SetupState
 
 <PageTitle>Sign in · EasyCert</PageTitle>
 
+@if (SetupState.Needed)
+{
+    <div class="alert warn">No administrator has a passkey yet. <a href="setup">Open the first-run setup</a>.</div>
+}
 <h1>Sign in</h1>
 <p class="lead">Use the passkey stored on your device or security key.</p>
 <ErrorAlert Message="@error" />

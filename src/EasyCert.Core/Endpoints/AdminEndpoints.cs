@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using EasyCert.Acme;
 using EasyCert.Contracts;
+using EasyCert.Core.Agents;
 using EasyCert.Core.Data;
 using EasyCert.Core.Security;
 using EasyCert.Core.Services;
@@ -84,6 +85,7 @@ public static class AdminEndpoints
         MapDomains(api);
         MapCertificates(api);
         MapAgents(api);
+        MapSettings(api);
 
         api.MapGet("/audit", async (CoreDbContext db, int? take, CancellationToken ct) =>
             (await db.AuditEvents.OrderByDescending(e => e.Id).Take(Math.Clamp(take ?? 200, 1, 1000)).ToListAsync(ct)).Select(e => e.ToDto()));
@@ -98,23 +100,86 @@ public static class AdminEndpoints
 
             audit.Record(req.Actor, "security." + req.Kind, req.RemoteIp ?? "", req.Details);
             await db.SaveChangesAsync(ct);
-            if (req.Kind == "break-glass-login")
+            var mail = req.Kind switch
             {
-                await alerts.RaiseAsync(
-                    $"break-glass:{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
-                    "Break-glass account used",
-                    $"The break-glass account signed in to the EasyCert portal from {req.RemoteIp} at {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm:ss} UTC.\n\nIf this was not expected, rotate the break-glass password immediately.",
-                    TimeSpan.Zero,
-                    ct);
+                "break-glass-login" => ("Break-glass account used",
+                    $"The break-glass account signed in to the EasyCert portal from {req.RemoteIp} at {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm:ss} UTC.\n\nIf this was not expected, generate a new break-glass password from the Users page immediately."),
+                "break-glass-password-changed" => ("Break-glass password replaced",
+                    $"{req.Actor} generated a new break-glass password from {req.RemoteIp} at {DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm:ss} UTC. The previous password no longer works."),
+                _ => default((string Subject, string Body)?),
+            };
+            if (mail is { } m)
+            {
+                await alerts.RaiseAsync($"{req.Kind}:{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", m.Subject, m.Body, TimeSpan.Zero, ct);
+            }
+
+            // Five failed break-glass sign-ins within 15 minutes: someone may be guessing. At most one mail an hour.
+            if (req.Kind == "break-glass-failed")
+            {
+                var since = DateTimeOffset.UtcNow.AddMinutes(-15);
+                var failures = (await db.AuditEvents.Where(e => e.Action == "security.break-glass-failed")
+                    .OrderByDescending(e => e.Id).Take(50).AsNoTracking().ToListAsync(ct)).Where(e => e.At >= since).ToList();
+                if (failures.Count >= 5)
+                {
+                    var sources = string.Join(", ", failures.Select(e => e.Target).Where(t => t.Length > 0).Distinct().Take(10));
+                    await alerts.RaiseAsync(
+                        "break-glass-failures",
+                        "Repeated failed break-glass sign-ins",
+                        $"{failures.Count} failed break-glass sign-ins to the EasyCert portal in the last 15 minutes, from: {sources}.\n\nThe portal now refuses break-glass sign-ins for 15 minutes. If this was not you, check who can reach the portal and generate a new break-glass password from the Users page.",
+                        TimeSpan.FromHours(1),
+                        ct);
+                }
             }
 
             return Results.NoContent();
         });
     }
 
+    private static void MapSettings(RouteGroupBuilder api)
+    {
+        api.MapGet("/settings/notifications", (NotificationSettingsStore store, CancellationToken ct) => store.GetDtoAsync(ct));
+
+        api.MapPut("/settings/notifications", async (UpdateNotificationSettingsRequest req, NotificationSettingsStore store, Audit audit, CoreDbContext db, HttpContext ctx, CancellationToken ct) =>
+        {
+            var settings = await store.ResolveAsync(req, ct);
+            await store.SaveAsync(settings, Actor(ctx), ct);
+            audit.Record(Actor(ctx), "settings.notifications-updated", "e-mail alerts",
+                $"{settings.Recipients.Count} recipient(s), SMTP {settings.Smtp.Host ?? "not configured"}");
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(await store.GetDtoAsync(ct));
+        });
+
+        api.MapPost("/settings/notifications/test", async (TestEmailRequest req, NotificationSettingsStore store, IEmailSender email, Audit audit, CoreDbContext db, HttpContext ctx, ILoggerFactory loggers, CancellationToken ct) =>
+        {
+            var settings = await store.ResolveAsync(req.Settings, ct);
+            var to = string.IsNullOrWhiteSpace(req.To) ? settings.Recipients : [req.To.Trim()];
+            if (!settings.Smtp.IsConfigured || to.Count == 0)
+            {
+                return Bad("Set the SMTP server and at least one recipient first.");
+            }
+
+            _ = await store.ResolveAsync(req.Settings with { Recipients = to }, ct); // validates the test address
+            audit.Record(Actor(ctx), "settings.notifications-test", string.Join(", ", to), settings.Smtp.Host);
+            await db.SaveChangesAsync(ct);
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(45));
+                await email.SendAsync(settings.Smtp, to, "[EasyCert] Test message",
+                    $"This is a test message sent by {Actor(ctx)} from the EasyCert portal.\nE-mail alerts work.\n\n-- \nEasyCert", timeout.Token);
+                return Results.Ok(new TestEmailResult(true, $"Sent to {string.Join(", ", to)}."));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                loggers.CreateLogger("EasyCert.Core.Settings").LogWarning(ex, "Test e-mail failed");
+                return Results.Ok(new TestEmailResult(false, ex is OperationCanceledException ? "Timed out." : ex.Message));
+            }
+        });
+    }
+
     private static void MapDashboard(RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard", async (CoreDbContext db, IOptions<CoreOptions> options, CancellationToken ct) =>
+        api.MapGet("/dashboard", async (CoreDbContext db, IOptions<CoreOptions> options, NotificationSettingsStore notifications, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var certs = await db.Certificates.Include(c => c.CurrentVersion).Include(c => c.CaAccount).Include(c => c.Deployments).AsNoTracking().ToListAsync(ct);
@@ -123,6 +188,7 @@ public static class AdminEndpoints
             var since = now.AddDays(-30);
             var events = await db.AuditEvents.OrderByDescending(e => e.Id).Take(500).AsNoTracking().ToListAsync(ct);
             var poll = options.Value.AgentEndpoint.PollSeconds;
+            var alertSettings = await notifications.GetAsync(ct);
 
             bool ExpiringSoon(ManagedCertificate c) => c.CurrentVersion is { } v && v.NotAfter > now && v.NotAfter - now < TimeSpan.FromDays(14);
             var buckets = new (string Label, Func<TimeSpan, bool> Match)[]
@@ -156,7 +222,14 @@ public static class AdminEndpoints
                 timeline,
                 certs.Where(c => c.CurrentVersion is not null).OrderBy(c => c.CurrentVersion!.NotAfter).Take(8).Select(c => c.ToDto()).ToList(),
                 events.Take(12).Select(e => e.ToDto()).ToList(),
-                history);
+                history,
+                new GettingStarted(
+                    await db.CaAccounts.AnyAsync(ct),
+                    await db.Domains.AnyAsync(ct),
+                    certs.Count > 0,
+                    agents.Any(a => a.State == AgentState.Approved),
+                    deployments.Count > 0,
+                    alertSettings.Smtp.IsConfigured && alertSettings.Recipients.Count > 0));
         });
     }
 
@@ -438,20 +511,19 @@ public static class AdminEndpoints
                 return Bad("Unknown agent or certificate.");
             }
 
-            var action = req.Action?.Trim() ?? "";
-            if (!Mapping.Actions(agent).Any(a => a.Name == action))
+            if (agent.State == AgentState.Disabled)
             {
-                return Bad($"Agent {agent.Name} has no local action named \"{action}\". Actions are defined in the agent configuration file.");
+                return Bad($"{agent.Name} is disabled.");
             }
 
-            if (await db.Deployments.AnyAsync(d => d.AgentId == agent.Id && d.CertificateId == cert.Id && d.Action == action, ct))
+            if (await db.Deployments.AnyAsync(d => d.AgentId == agent.Id && d.CertificateId == cert.Id, ct))
             {
-                return Bad("This deployment already exists.");
+                return Bad($"{agent.Name} can already receive {cert.Name}.");
             }
 
-            var d = new Deployment { AgentId = agent.Id, CertificateId = cert.Id, Action = action };
+            var d = new Deployment { AgentId = agent.Id, CertificateId = cert.Id };
             db.Deployments.Add(d);
-            audit.Record(Actor(http), "deployment.created", $"{cert.Name} -> {agent.Name}", action);
+            audit.Record(Actor(http), "deployment.created", $"{cert.Name} -> {agent.Name}", "the server may receive the certificate");
             await db.SaveChangesAsync(ct);
             return Results.Ok(d.Id);
         });
@@ -465,7 +537,7 @@ public static class AdminEndpoints
             }
 
             db.Deployments.Remove(d);
-            audit.Record(Actor(http), "deployment.deleted", $"{d.Certificate?.Name} -> {d.Agent?.Name}", d.Action);
+            audit.Record(Actor(http), "deployment.deleted", $"{d.Certificate?.Name} -> {d.Agent?.Name}", "the server may no longer receive the certificate");
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -476,7 +548,8 @@ public static class AdminEndpoints
         api.MapGet("/agents", async (CoreDbContext db, IOptions<CoreOptions> options, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
-            var agents = await db.Agents.Include(a => a.Deployments).AsNoTracking().ToListAsync(ct);
+            var agents = await db.Agents.Include(a => a.Deployments).ThenInclude(d => d.Certificate).ThenInclude(c => c!.CurrentVersion)
+                .AsSplitQuery().AsNoTracking().ToListAsync(ct);
             return agents.OrderBy(a => a.State).ThenBy(a => a.Name).Select(a => a.ToDto(now, options.Value.AgentEndpoint.PollSeconds));
         });
 
@@ -527,7 +600,7 @@ public static class AdminEndpoints
 
         api.MapPost("/enrollment-tokens", async (CreateEnrollmentTokenRequest req, HttpContext http, CoreDbContext db, AgentCa ca, IOptions<CoreOptions> options, Audit audit, CancellationToken ct) =>
         {
-            var secret = "ect_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
+            var secret = AssociationCode.NewSecret();
             var token = new EnrollmentToken
             {
                 TokenHash = HashToken(secret),
@@ -538,8 +611,14 @@ public static class AdminEndpoints
             db.EnrollmentTokens.Add(token);
             audit.Record(token.CreatedBy, "enrollment-token.created", token.Description, $"expires {token.ExpiresAt:u}");
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new CreatedEnrollmentToken(token.ToDto(), secret, options.Value.AgentEndpoint.PublicUrl, ca.Fingerprint));
+            var serverUrl = options.Value.AgentEndpoint.PublicUrl.TrimEnd('/');
+            return Results.Ok(new CreatedEnrollmentToken(
+                token.ToDto(), AssociationCode.Create(secret, ca.Fingerprint), serverUrl, ca.Fingerprint, InstallScript.Command(serverUrl, secret, ca)));
         });
+
+        api.MapGet("/agent-packages", (AgentPackages packages) => packages.List());
+        api.MapGet("/agent-packages/{file}", (string file, AgentPackages packages) =>
+            packages.Find(file) is { } path ? Results.File(path, "application/octet-stream", file) : Results.NotFound());
 
         api.MapDelete("/enrollment-tokens/{id:guid}", async (Guid id, CoreDbContext db, CancellationToken ct) =>
         {

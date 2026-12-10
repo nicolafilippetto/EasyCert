@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using EasyCert.Agent.Installers;
 using EasyCert.Contracts;
 using EasyCert.Crypto;
@@ -5,28 +7,48 @@ using Microsoft.Extensions.Options;
 
 namespace EasyCert.Agent;
 
-/// <summary>Main loop: heartbeat, apply desired deployments, report results, renew identity, self-update.</summary>
-public sealed class AgentWorker(
-    IOptionsMonitor<AgentOptions> options,
-    IdentityStore identity,
-    StateStore stateStore,
-    Enrollment enrollment,
-    InstallerRegistry installers,
-    CommandRunner runner,
-    Updater updater,
-    ILogger<AgentWorker> logger) : BackgroundService
+/// <summary>
+/// Main loop: heartbeat (reporting what is configured locally), install the certificates the portal
+/// allows to the targets configured here, report results, renew the identity, self-update.
+/// </summary>
+public sealed class AgentWorker : BackgroundService
 {
+    private readonly IOptionsMonitor<AgentOptions> _options;
+    private readonly InstallerRegistry _installers;
+    private readonly CommandRunner _runner;
+    private readonly Updater _updater;
+    private readonly ILogger<AgentWorker> _logger;
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private TimeSpan _poll = TimeSpan.FromSeconds(60);
+
+    public AgentWorker(IOptionsMonitor<AgentOptions> options, InstallerRegistry installers, CommandRunner runner, Updater updater, ILogger<AgentWorker> logger)
+    {
+        _options = options;
+        _installers = installers;
+        _runner = runner;
+        _updater = updater;
+        _logger = logger;
+
+        // A change made with the setup screens is applied right away instead of at the next poll.
+        options.OnChange(_ => Wake());
+    }
+
+    public void Wake()
+    {
+        try
+        {
+            _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Already woken.
+        }
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var problems = installers.Validate(options.CurrentValue);
-        foreach (var p in problems)
-        {
-            logger.LogError("Configuration problem: {Problem}", p);
-        }
-
-        logger.LogInformation("EasyCert agent {Version} starting with {Count} local action(s)", AgentInfo.Version, options.CurrentValue.Actions.Count);
+        LogProblems(_options.CurrentValue);
+        _logger.LogInformation("EasyCert agent {Version} starting; {Count} certificate(s) configured on this server", AgentInfo.Version, _options.CurrentValue.Certificates.Count);
         var failures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -38,154 +60,242 @@ public sealed class AgentWorker(
             catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 failures++;
-                logger.LogWarning(ex, "Cycle failed ({Failures} in a row)", failures);
+                _logger.LogWarning(ex, "Cycle failed ({Failures} in a row)", failures);
+                RecordError(ex.Message);
             }
 
             var delay = failures == 0 ? _poll : TimeSpan.FromSeconds(Math.Min(_poll.TotalSeconds * failures, 900));
-            await Task.Delay(delay, stoppingToken);
+            if (await _wake.WaitAsync(delay, stoppingToken))
+            {
+                // The configuration file is often written in several steps: let it settle.
+                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                LogProblems(_options.CurrentValue);
+            }
+        }
+    }
+
+    private void LogProblems(AgentOptions opts)
+    {
+        foreach (var p in _installers.Validate(opts))
+        {
+            _logger.LogError("Configuration problem: {Problem}", p);
+        }
+    }
+
+    private void RecordError(string message)
+    {
+        try
+        {
+            var store = new StateStore(_options.CurrentValue.ResolveStateDirectory());
+            var state = store.Load();
+            state.LastError = message;
+            store.Save(state);
+        }
+        catch (IOException)
+        {
+            // Best effort: the log has it.
         }
     }
 
     public async Task CycleAsync(CancellationToken ct)
     {
-        var opts = options.CurrentValue;
+        var opts = _options.CurrentValue;
+        var stateDirectory = opts.ResolveStateDirectory();
+        var identity = new IdentityStore(stateDirectory);
+        var stateStore = new StateStore(stateDirectory);
         if (!identity.IsEnrolled)
         {
-            if (string.IsNullOrWhiteSpace(opts.EnrollmentToken))
-            {
-                logger.LogWarning("Not enrolled. Run 'easycert-agent enroll --token <token>' or set Agent:EnrollmentToken.");
-                return;
-            }
-
-            await enrollment.EnrollAsync(opts.EnrollmentToken, ct);
+            _logger.LogWarning("This server is not associated with EasyCert yet. Run: easycert-agent install --server <address> --code <association code>");
+            return;
         }
 
         using var clientCert = identity.LoadClientCertificate();
         using var ca = identity.LoadCa();
-        if (Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(ca.RawData)) != ServerConnection.NormalizeFingerprint(opts.CaFingerprint))
+        if (Convert.ToHexStringLower(SHA256.HashData(ca.RawData)) != ServerConnection.NormalizeFingerprint(opts.CaFingerprint))
         {
-            throw new InvalidOperationException("The stored agent CA does not match Agent:CaFingerprint; re-enroll the agent.");
+            throw new InvalidOperationException("The stored agent CA does not match Agent:CaFingerprint; install the agent again with a new association code.");
         }
 
         using var server = new ServerConnection(opts, ca, clientCert);
-        await enrollment.RenewIfNeededAsync(server, clientCert, ct);
+        if (await Enrollment.RenewIfNeededAsync(server, identity, clientCert, ct))
+        {
+            _logger.LogInformation("Renewed the agent identity certificate");
+        }
 
         var state = stateStore.Load();
-        var actions = opts.Actions.Select(a => new AgentActionInfo(a.Key, a.Value.Type, a.Value.Description)).ToList();
         var reports = state.PendingReports.ToList();
         var response = await server.PostAsync<HeartbeatResponse>(AgentApi.Heartbeat, new HeartbeatRequest(
-            AgentInfo.Version, Environment.MachineName, System.Runtime.InteropServices.RuntimeInformation.OSDescription, actions, reports), ct);
+            AgentInfo.Version, Environment.MachineName, System.Runtime.InteropServices.RuntimeInformation.OSDescription, Configured(opts), reports), ct);
 
-        state.PendingReports.RemoveAll(r => reports.Contains(r));
+        state.PendingReports.RemoveAll(reports.Contains);
+        state.ServerState = response.State;
+        state.ServerUrl = opts.ServerUrl;
+        state.LastContactAt = DateTimeOffset.UtcNow;
+        state.LastError = null;
         _poll = TimeSpan.FromSeconds(Math.Clamp(response.PollSeconds, 10, 3600));
 
         if (response.State != AgentState.Approved)
         {
             stateStore.Save(state);
-            logger.LogInformation("Agent state is {State}; waiting for an administrator.", response.State);
+            _logger.LogInformation("Agent state is {State}; waiting for an administrator.", response.State);
             return;
         }
 
-        foreach (var assignment in response.Deployments)
+        // Remember what the portal allows, for the setup screens; forget what it no longer allows.
+        foreach (var gone in state.Grants.Keys.Where(k => response.Grants.All(g => g.GrantId != k)).ToList())
         {
-            await ApplyAsync(server, opts, state, assignment, ct);
+            state.Grants.Remove(gone);
         }
 
-        // Forget deployments that were removed in the portal.
-        foreach (var gone in state.Deployments.Keys.Where(k => response.Deployments.All(d => d.DeploymentId != k)).ToList())
+        foreach (var grant in response.Grants)
         {
-            state.Deployments.Remove(gone);
+            var gs = state.Grants.TryGetValue(grant.GrantId, out var existing) ? existing : state.Grants[grant.GrantId] = new GrantState();
+            gs.CertificateId = grant.CertificateId;
+            gs.CertificateName = grant.CertificateName;
+            gs.DnsNames = grant.DnsNames.ToList();
+            gs.NotAfter = grant.NotAfter;
+            gs.Thumbprint = grant.Thumbprint;
         }
 
         stateStore.Save(state);
+        foreach (var grant in response.Grants)
+        {
+            await ApplyAsync(server, opts, stateStore, state, grant, ct);
+        }
 
         if (response.Update is not null && opts.AllowUpdates)
         {
-            await updater.TryUpdateAsync(server, response.Update, ct);
+            await _updater.TryUpdateAsync(server, response.Update, ct);
         }
     }
 
-    private async Task ApplyAsync(ServerConnection server, AgentOptions opts, AgentStateData state, DeploymentAssignment assignment, CancellationToken ct)
+    /// <summary>What is configured on this server, as shown in the portal.</summary>
+    internal static List<ConfiguredCertificate> Configured(AgentOptions opts)
+        => opts.Certificates
+            .Where(c => c.Value.Count > 0)
+            .Take(200)
+            .Select(c => new ConfiguredCertificate(c.Key, c.Value.Take(20).Select(TargetText.Describe).ToList()))
+            .ToList();
+
+    /// <summary>Changes whenever a target of the certificate changes, so that the new settings get applied.</summary>
+    internal static string ConfigHash(IReadOnlyList<TargetOptions> targets)
+        => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(targets, AgentApi.Json)))[..16];
+
+    private async Task ApplyAsync(ServerConnection server, AgentOptions opts, StateStore stateStore, AgentStateData state, CertificateGrant grant, CancellationToken ct)
     {
-        var ds = state.Deployments.TryGetValue(assignment.DeploymentId, out var existing) ? existing : state.Deployments[assignment.DeploymentId] = new DeploymentState();
-        if (string.Equals(ds.InstalledThumbprint, assignment.Thumbprint, StringComparison.OrdinalIgnoreCase))
+        var targets = opts.TargetsFor(grant.CertificateName);
+        if (targets.Count == 0)
+        {
+            return; // Allowed by the portal but not configured here: nothing to do until it is.
+        }
+
+        var gs = state.Grants[grant.GrantId];
+        var hash = ConfigHash(targets);
+        if (string.Equals(gs.InstalledThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.InstalledConfigHash == hash)
         {
             return;
         }
 
-        if (!ds.LastSuccess && string.Equals(ds.LastAttemptThumbprint, assignment.Thumbprint, StringComparison.OrdinalIgnoreCase)
-            && ds.LastAttemptAt is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromMinutes(opts.RetryFailedAfterMinutes))
+        if (!gs.LastSuccess && string.Equals(gs.LastAttemptThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.LastAttemptConfigHash == hash
+            && gs.LastAttemptAt is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromMinutes(opts.RetryFailedAfterMinutes))
         {
             return;
         }
 
-        ds.LastAttemptAt = DateTimeOffset.UtcNow;
-        ds.LastAttemptThumbprint = assignment.Thumbprint;
-        string message;
-        bool success;
-        try
+        gs.LastAttemptAt = DateTimeOffset.UtcNow;
+        gs.LastAttemptThumbprint = grant.Thumbprint;
+        gs.LastAttemptConfigHash = hash;
+        var (success, message) = await InstallAsync(server, opts, grant, targets, ct);
+        if (success)
         {
-            message = await InstallAsync(server, opts, assignment, ct);
-            success = true;
-            ds.InstalledThumbprint = assignment.Thumbprint;
-            logger.LogInformation("Installed {Certificate} with action {Action}: {Message}", assignment.CertificateName, assignment.Action, message);
+            gs.InstalledThumbprint = grant.Thumbprint;
+            gs.InstalledConfigHash = hash;
+            _logger.LogInformation("Installed {Certificate}: {Message}", grant.CertificateName, message);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        else
         {
-            success = false;
-            message = ex.Message;
-            logger.LogError(ex, "Installing {Certificate} with action {Action} failed", assignment.CertificateName, assignment.Action);
+            _logger.LogError("Installing {Certificate} failed: {Message}", grant.CertificateName, message);
         }
 
-        ds.LastSuccess = success;
-        state.PendingReports.Add(new DeploymentReport(assignment.DeploymentId, assignment.Thumbprint, success, message, DateTimeOffset.UtcNow));
+        gs.LastSuccess = success;
+        gs.LastMessage = message;
+        state.PendingReports.Add(new DeploymentReport(grant.GrantId, grant.Thumbprint, success, message.Length > 2000 ? message[..2000] : message, DateTimeOffset.UtcNow));
         stateStore.Save(state);
     }
 
-    private async Task<string> InstallAsync(ServerConnection server, AgentOptions opts, DeploymentAssignment assignment, CancellationToken ct)
+    /// <summary>Installs to every target; the result is a success only if all of them succeed.</summary>
+    private async Task<(bool Success, string Message)> InstallAsync(ServerConnection server, AgentOptions opts, CertificateGrant grant, IReadOnlyList<TargetOptions> targets, CancellationToken ct)
     {
-        // The action and everything it does come from the local configuration only.
-        if (!opts.Actions.TryGetValue(assignment.Action, out var action))
+        CertificateMaterial material;
+        CertificateBundle bundle;
+        try
         {
-            throw new InvalidOperationException($"No local action named \"{assignment.Action}\" is configured on this server.");
+            material = await server.GetAsync<CertificateMaterial>(string.Format(System.Globalization.CultureInfo.InvariantCulture, AgentApi.Material, grant.GrantId), ct);
+            bundle = CertificateBundle.FromPem(material.FullChainPem, material.PrivateKeyPem);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (false, "Could not get the certificate: " + ex.Message);
         }
 
-        var installer = installers.Find(action.Type) ?? throw new InvalidOperationException($"Unknown action type {action.Type}.");
-        var problems = installer.Validate(assignment.Action, action).ToList();
+        using (bundle)
+        {
+            var results = new List<string>();
+            var failed = 0;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var target = targets[i];
+                try
+                {
+                    results.Add($"{TargetText.Describe(target)}: {await InstallTargetAsync(opts, grant, material, bundle, target, $"{grant.CertificateName} #{i + 1}", ct)}");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    failed++;
+                    results.Add($"{TargetText.Describe(target)}: FAILED: {ex.Message}");
+                    _logger.LogError(ex, "Installing {Certificate} to {Target} failed", grant.CertificateName, TargetText.Describe(target));
+                }
+            }
+
+            var summary = failed == 0 ? "" : $"{failed} of {targets.Count} target(s) failed. ";
+            return (failed == 0, summary + string.Join(" | ", results));
+        }
+    }
+
+    private async Task<string> InstallTargetAsync(AgentOptions opts, CertificateGrant grant, CertificateMaterial material, CertificateBundle bundle, TargetOptions target, string label, CancellationToken ct)
+    {
+        var installer = _installers.Find(target.Type) ?? throw new InvalidOperationException($"Unknown target type {target.Type}.");
+        var problems = _installers.ValidateTarget(label, target, opts.AllowedPaths).ToList();
         if (problems.Count > 0)
         {
             throw new InvalidOperationException(string.Join(" ", problems));
         }
 
-        var material = await server.GetAsync<CertificateMaterial>(string.Format(System.Globalization.CultureInfo.InvariantCulture, AgentApi.Material, assignment.DeploymentId), ct);
-        using var bundle = CertificateBundle.FromPem(material.FullChainPem, material.PrivateKeyPem);
-        Verify(bundle, assignment, action);
-
+        Verify(bundle, grant, target);
         var placeholders = new Dictionary<string, string>
         {
             ["thumbprint"] = bundle.ThumbprintSha1,
-            ["directory"] = action.Directory ?? "",
+            ["directory"] = target.Directory ?? "",
         };
-        if (action.PreCommand is not null)
+        if (target.PreCommand is not null)
         {
-            await runner.RunHookAsync("Pre", action.PreCommand, placeholders, ct);
+            await _runner.RunHookAsync("Pre", target.PreCommand, placeholders, ct);
         }
 
-        var result = await installer.InstallAsync(new InstallContext(assignment.Action, action, assignment, material, bundle), ct);
-
-        if (action.PostCommand is not null)
+        var result = await installer.InstallAsync(new InstallContext(target, grant, material, bundle), ct);
+        if (target.PostCommand is not null)
         {
-            await runner.RunHookAsync("Post", action.PostCommand, placeholders, ct);
-            result += "; post command succeeded";
+            await _runner.RunHookAsync("Post", target.PostCommand, placeholders, ct);
+            result += "; command after succeeded";
         }
 
         return result;
     }
 
     /// <summary>Sanity checks on what the server sent, before anything touches the system.</summary>
-    internal static void Verify(CertificateBundle bundle, DeploymentAssignment assignment, ActionOptions action)
+    internal static void Verify(CertificateBundle bundle, CertificateGrant grant, TargetOptions target)
     {
-        if (!string.Equals(bundle.ThumbprintSha1, assignment.Thumbprint, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(bundle.ThumbprintSha1, grant.Thumbprint, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("The certificate received does not match the expected thumbprint.");
         }
@@ -198,9 +308,15 @@ public sealed class AgentWorker(
 
         var san = bundle.Leaf.Extensions.OfType<System.Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension>().FirstOrDefault();
         var names = san?.EnumerateDnsNames().ToList() ?? [];
-        if (!NameMatcher.AllCovered(names, action.AllowedNames))
+        if (!NameMatcher.AllCovered(names, target.AllowedNames))
         {
-            throw new InvalidOperationException($"The certificate names ({string.Join(", ", names)}) are not allowed by this action's AllowedNames.");
+            throw new InvalidOperationException($"The certificate names ({string.Join(", ", names)}) are not allowed by this target's AllowedNames.");
         }
+    }
+
+    public override void Dispose()
+    {
+        _wake.Dispose();
+        base.Dispose();
     }
 }

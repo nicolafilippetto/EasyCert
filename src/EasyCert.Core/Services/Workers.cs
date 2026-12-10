@@ -52,7 +52,7 @@ public sealed class RenewalWorker(IServiceScopeFactory scopes, IOptionsMonitor<C
 }
 
 /// <summary>Checks expirations, offline agents and failed deployments and sends email alerts.</summary>
-public sealed class AlertWorker(IServiceScopeFactory scopes, IOptionsMonitor<CoreOptions> options, ILogger<AlertWorker> logger) : BackgroundService
+public sealed class AlertWorker(IServiceScopeFactory scopes, ILogger<AlertWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -76,7 +76,7 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, IOptionsMonitor<Cor
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
         var alerts = scope.ServiceProvider.GetRequiredService<AlertService>();
-        var opts = options.CurrentValue.Alerts;
+        var opts = await scope.ServiceProvider.GetRequiredService<NotificationSettingsStore>().GetAsync(ct);
         var now = DateTimeOffset.UtcNow;
 
         // 1. Certificates getting close to expiry (renewal should have happened long before).
@@ -84,7 +84,7 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, IOptionsMonitor<Cor
         foreach (var cert in certs)
         {
             var left = cert.CurrentVersion!.NotAfter - now;
-            var threshold = opts.EffectiveExpiryWarningDays.Where(d => left.TotalDays <= d).DefaultIfEmpty(-1).Min();
+            var threshold = opts.ExpiryWarningDays.Where(d => left.TotalDays <= d).DefaultIfEmpty(-1).Min();
             if (threshold < 0)
             {
                 continue;
@@ -128,7 +128,7 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, IOptionsMonitor<Cor
             await alerts.RaiseAsync(
                 $"deploy-failed:{d.Id}:{d.LastReportedThumbprint}",
                 $"Installation failed: {d.Certificate!.Name} on {d.Agent!.Name}",
-                $"The agent \"{d.Agent.Name}\" could not install \"{d.Certificate.Name}\" with action \"{d.Action}\".\n\n{d.LastMessage}",
+                $"The server \"{d.Agent.Name}\" could not install \"{d.Certificate.Name}\".\n\n{d.LastMessage}",
                 TimeSpan.FromDays(365),
                 ct);
             d.FailureAlertedThumbprint = d.LastReportedThumbprint;

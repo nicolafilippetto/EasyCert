@@ -1,12 +1,13 @@
 using System.Net;
+using System.Threading.RateLimiting;
 using EasyCert.Contracts;
+using EasyCert.Hosting;
 using EasyCert.Web;
 using EasyCert.Web.Components;
 using EasyCert.Web.Components.Account;
 using EasyCert.Web.Data;
 using EasyCert.Web.Services;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -22,9 +23,7 @@ var options = builder.Configuration.GetSection(WebOptions.Section).Get<WebOption
 builder.Services.Configure<WebOptions>(builder.Configuration.GetSection(WebOptions.Section));
 Directory.CreateDirectory(options.DataDirectory);
 
-builder.Services.AddDataProtection()
-    .SetApplicationName("EasyCert.Web")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataDirectory, "keys")));
+builder.Services.AddEasyCertDataProtection("EasyCert.Web", options.DataDirectory, options.MasterKeyFile);
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
@@ -85,6 +84,7 @@ builder.Services.Configure<IdentityPasskeyOptions>(o =>
 });
 
 builder.Services.AddSingleton<BreakGlass>();
+builder.Services.AddSingleton<FirstRunSetup>();
 builder.Services.AddScoped<Invitations>();
 builder.Services.AddSingleton<PortalCertificate>();
 builder.Services.AddHostedService<PortalCertificateRefresher>();
@@ -106,9 +106,33 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     }
 });
 
+builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(365));
+builder.Services.AddAntiforgery(o =>
+{
+    o.Cookie.Name = "__Host-EasyCert.Antiforgery";
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    o.Cookie.SameSite = SameSiteMode.Strict;
+});
+
+// Sign-in and setup forms: at most 20 submissions a minute from one address (on top of the
+// break-glass and setup-code throttling). Pages and the interactive circuit are not limited.
+builder.Services.AddRateLimiter(r =>
+{
+    r.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    r.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+        HttpMethods.IsPost(ctx.Request.Method)
+        && (ctx.Request.Path.StartsWithSegments("/Account", StringComparison.OrdinalIgnoreCase)
+            || ctx.Request.Path.StartsWithSegments("/setup", StringComparison.OrdinalIgnoreCase))
+            ? RateLimitPartition.GetFixedWindowLimiter(
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) })
+            : RateLimitPartition.GetNoLimiter("other"));
+});
+
 builder.WebHost.ConfigureKestrel(k =>
 {
     k.AddServerHeader = false;
+    k.Limits.MaxRequestBodySize = 1024 * 1024;
     k.ListenAnyIP(options.HttpsPort, l => l.UseHttps(h =>
     {
         h.ServerCertificateSelector = (_, _) => k.ApplicationServices.GetRequiredService<PortalCertificate>().Current;
@@ -117,6 +141,7 @@ builder.WebHost.ConfigureKestrel(k =>
 });
 
 var app = builder.Build();
+DataProtectionSetup.LogKeyRingProtection(app.Logger, options.DataDirectory, options.MasterKeyFile);
 
 await Bootstrap.InitializeAsync(app.Services);
 
@@ -126,6 +151,7 @@ if (options.TrustedProxies.Count > 0)
 }
 
 app.UseMiddleware<IpFilterMiddleware>();
+app.UseRateLimiter();
 app.Use(async (ctx, next) =>
 {
     var h = ctx.Response.Headers;
@@ -139,12 +165,30 @@ app.Use(async (ctx, next) =>
 app.UseExceptionHandler("/Error", createScopeForErrors: true);
 app.UseHsts();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+
+// Explicit, after the status code pages: the re-executed error and not-found pages go through them too.
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapStaticAssets();
-app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+// Our own Content-Security-Policy already says frame-ancestors 'none': no second, looser header.
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null);
 app.MapAccountEndpoints();
+
+// Agent packages (the Windows installer), streamed from the core to signed-in users.
+app.MapGet("/downloads/agent/{file}", async (string file, HttpContext ctx, CoreApiClient core) =>
+{
+    var response = await core.DownloadAgentPackageAsync(file, ctx.User.Identity?.Name ?? "unknown", ctx.RequestAborted);
+    ctx.Response.RegisterForDispose(response);
+    if (!response.IsSuccessStatusCode)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Stream(await response.Content.ReadAsStreamAsync(ctx.RequestAborted), "application/octet-stream", file, enableRangeProcessing: false);
+}).RequireAuthorization();
 
 await app.RunAsync();
 return 0;

@@ -1,100 +1,107 @@
 using EasyCert.Agent;
 using EasyCert.Agent.Installers;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 
-// easycert-agent [run]                      run as a service / in the foreground
-// easycert-agent enroll --token <token>     enroll this server (then approve it in the portal)
-// easycert-agent check-config               validate agentsettings.json
+// easycert-agent install --server <address> --code <code> [--quiet] [--no-start]
+//                                             associate this server and install the service
+// easycert-agent setup                        choose where each certificate goes (interactive)
+// easycert-agent status                       what is allowed, configured and installed
+// easycert-agent check-config                 validate the configuration
+// easycert-agent uninstall [--purge]
+// easycert-agent run                          run (as a service or in the foreground)
 // easycert-agent version
-var command = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "run";
+// On Windows, without arguments from Explorer: the installation window, or the management window once installed.
+var command = args.FirstOrDefault(a => !a.StartsWith('-'));
 
-if (command == "version")
+#if WINDOWS
+if (command == "gui-selftest")
 {
-    Console.WriteLine($"easycert-agent {AgentInfo.Version} ({AgentInfo.RuntimeId})");
-    return 0;
+    return EasyCert.Agent.Gui.GuiApp.SelfTest(args.Length > 1 ? args[1] : "gui-screenshots");
 }
 
-if (command == "apply-update" && OperatingSystem.IsWindows())
+if (EasyCert.Agent.Gui.GuiApp.ShouldUseGui(command, args))
 {
-    return Updater.ApplyStaged(Arg("--target") ?? throw new ArgumentException("--target is required"), int.Parse(Arg("--pid") ?? "0", System.Globalization.CultureInfo.InvariantCulture));
+    return EasyCert.Agent.Gui.GuiApp.Run(command, args);
 }
+#endif
 
-var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
-var configPath = Arg("--config") ?? Environment.GetEnvironmentVariable("EASYCERT_AGENT_CONFIG") ?? Path.Combine(AppContext.BaseDirectory, "agentsettings.json");
-// The configuration decides which commands run and where files go: it must not be writable by others.
-if (!OperatingSystem.IsWindows() && File.Exists(configPath)
-    && (File.GetUnixFileMode(configPath) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
+command ??= "run";
+var quiet = args.Contains("--quiet");
+void Log(string line)
 {
-    Console.Error.WriteLine($"Refusing to start: {configPath} is writable by group or others. Fix it with: chmod go-w {configPath}");
-    return 2;
+    if (!quiet)
+    {
+        Console.WriteLine(line);
+    }
 }
-
-builder.Configuration.AddJsonFile(configPath, optional: true, reloadOnChange: true);
-builder.Configuration.AddEnvironmentVariables("EASYCERT_");
-
-builder.Services.Configure<AgentOptions>(builder.Configuration.GetSection(AgentOptions.Section));
-builder.Services.AddWindowsService(o => o.ServiceName = "EasyCertAgent");
-builder.Services.AddSystemd();
-
-builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptionsMonitor<AgentOptions>>().CurrentValue);
-builder.Services.AddSingleton(sp => new IdentityStore(sp.GetRequiredService<AgentOptions>().ResolveStateDirectory()));
-builder.Services.AddSingleton(sp => new StateStore(sp.GetRequiredService<AgentOptions>().ResolveStateDirectory()));
-builder.Services.AddSingleton(sp => new PathGuard(sp.GetRequiredService<AgentOptions>().AllowedPaths));
-builder.Services.AddSingleton<CommandRunner>();
-builder.Services.AddSingleton<IInstaller, FolderInstaller>();
-builder.Services.AddSingleton<IInstaller, TomcatInstaller>();
-builder.Services.AddSingleton<IInstaller, WindowsStoreInstaller>();
-builder.Services.AddSingleton<IInstaller, IisInstaller>();
-builder.Services.AddSingleton<InstallerRegistry>();
-builder.Services.AddSingleton<Enrollment>();
-builder.Services.AddSingleton<Updater>();
-builder.Services.AddHostedService<AgentWorker>();
-
-using var host = builder.Build();
-var options = host.Services.GetRequiredService<AgentOptions>();
 
 switch (command)
 {
-    case "check-config":
-    {
-        var problems = host.Services.GetRequiredService<InstallerRegistry>().Validate(options);
-        foreach (var p in problems)
-        {
-            Console.Error.WriteLine("ERROR: " + p);
-        }
+    case "version":
+        Console.WriteLine($"easycert-agent {AgentInfo.Version} ({AgentInfo.RuntimeId})");
+        return 0;
 
-        Console.WriteLine(problems.Count == 0 ? $"Configuration OK ({options.Actions.Count} action(s))." : $"{problems.Count} problem(s) found.");
-        return problems.Count == 0 ? 0 : 1;
-    }
+    case "apply-update" when OperatingSystem.IsWindows():
+        return Updater.ApplyStaged(Arg("--target") ?? throw new ArgumentException("--target is required"), int.Parse(Arg("--pid") ?? "0", System.Globalization.CultureInfo.InvariantCulture));
 
-    case "enroll":
-    {
-        var token = Arg("--token") ?? options.EnrollmentToken;
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            Console.Error.WriteLine("Usage: easycert-agent enroll --token <token> [--config path]");
-            return 2;
-        }
-
+    case "install":
         try
         {
-            var response = await host.Services.GetRequiredService<Enrollment>().EnrollAsync(token, CancellationToken.None);
-            Console.WriteLine($"Enrolled as agent {response.AgentId}. Approve it in the EasyCert portal, then start the service.");
+            var paths = await ServiceSetup.InstallAsync(new InstallRequest(Arg("--server"), Arg("--code"), Arg("--prefix"), args.Contains("--no-start")), Log, CancellationToken.None);
+            Log("");
+            Log($"Done. In the EasyCert portal, approve the server \"{Environment.MachineName}\" and allow it the certificates it needs.");
+            Log(OperatingSystem.IsWindows()
+                ? "Then choose where each certificate goes: open \"EasyCert Agent\" from the Start menu."
+                : $"Then choose where each certificate goes: sudo easycert-agent setup{(Arg("--prefix") is null ? "" : $" --config {paths.ConfigFile}")}");
             return 0;
         }
-        catch (Exception ex) when (ex is HttpRequestException or ServerException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
+        catch (Exception ex) when (ex is SetupException or IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine("Enrollment failed: " + ex.Message);
+            Console.Error.WriteLine("Installation failed: " + ex.Message);
+            return 1;
+        }
+
+    case "uninstall":
+        try
+        {
+            ServiceSetup.Uninstall(args.Contains("--purge"), Log);
+            return 0;
+        }
+        catch (Exception ex) when (ex is SetupException or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("Uninstall failed: " + ex.Message);
+            return 1;
+        }
+
+    case "setup" or "status" or "check-config":
+    {
+        var config = ConfigFile.Load(AgentPaths.ResolveConfigFile(Arg("--config")));
+        var registry = InstallerRegistry.CreateDefault(new CommandRunner(NullLogger<CommandRunner>.Instance));
+        var setup = new ConsoleSetup(config, registry, Console.In, Console.Out);
+        try
+        {
+            if (command == "check-config")
+            {
+                var problems = registry.Validate(config.Options);
+                problems.ForEach(p => Console.Error.WriteLine("ERROR: " + p));
+                Console.WriteLine(problems.Count == 0 ? $"Configuration OK ({config.Options.Certificates.Count} certificate(s) configured)." : $"{problems.Count} problem(s) found.");
+                return problems.Count == 0 ? 0 : 1;
+            }
+
+            return command == "status" ? setup.ShowStatus() : setup.Run();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(OperatingSystem.IsWindows() ? "Run it as administrator." : "Run it as root: sudo easycert-agent " + command);
             return 1;
         }
     }
 
     case "run":
-        await host.RunAsync();
-        return 0;
+        return await AgentHost.RunAsync(args, Arg("--config"));
 
     default:
-        Console.Error.WriteLine($"Unknown command {command}. Commands: run, enroll, check-config, version.");
+        Console.Error.WriteLine($"Unknown command {command}. Commands: install, setup, status, check-config, uninstall, run, version.");
         return 2;
 }
 
