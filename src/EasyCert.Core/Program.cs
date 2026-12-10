@@ -69,6 +69,9 @@ builder.WebHost.ConfigureKestrel(k =>
 {
     k.AddServerHeader = false;
 
+    // Nothing EasyCert receives comes close: refuse large bodies early.
+    k.Limits.MaxRequestBodySize = 1024 * 1024;
+
     // Internal admin API for the portal (Docker network only).
     k.ListenAnyIP(options.AdminPort);
 

@@ -40,8 +40,11 @@ export PEBBLE_TEST_DIR=$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.
 portal on localhost and checks the whole flow: CA account, domain delegation, enrollment with fingerprint
 pinning and single-use token, approval, wildcard issuance with dns-01, installation in all formats, post
 command, forced renewal and reinstallation, disabling an agent, and in Chromium with a virtual WebAuthn
-authenticator: break-glass sign-in, invitation, passkey registration and passkey sign-in. See the header of the
-script for the tools it needs (the CI job installs them).
+authenticator: first-run setup with the code from the log, passkey registration and sign-in, break-glass sign-in
+and a new break-glass password. See the header of the script for the tools it needs (the CI job installs them).
+
+`tests/e2e/security-checks.sh <portal-url>` checks a running portal from the outside: TLS, security headers,
+cookie flags, private files, antiforgery, body size and rate limit.
 
 ```bash
 (cd tests/e2e && npm ci && npx playwright install chromium)

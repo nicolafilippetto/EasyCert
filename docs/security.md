@@ -58,7 +58,21 @@ release key that never leaves the release pipeline. Use `AllowedNames` on sensit
   recorded and **mailed immediately**; if the core cannot record a sign-in, it is refused.
 - **Roles**: Administrator (all changes) and Viewer (read-only). Checks run on the server.
 - **IP filter**: by default only loopback and private ranges; configure `AllowedNetworks`.
+- **Rate limit**: at most 20 sign-in and setup form submissions a minute from one address, on top of the
+  break-glass and setup-code throttling. Five failed break-glass sign-ins within 15 minutes are mailed to the
+  alert recipients (at most once an hour). Request bodies over 1 MB are refused (portal and core).
+- **Browser protections**: HTTPS only (TLS 1.2+, HSTS one year, no plain HTTP listener); cookies `Secure`,
+  `HttpOnly`, `SameSite=Strict` with the `__Host-` prefix; antiforgery tokens on every form and sign-in request;
+  a strict Content-Security-Policy (scripts only from the portal itself), `X-Frame-Options: DENY`,
+  `nosniff`, `Referrer-Policy` and `Permissions-Policy`. Razor encodes all output; user input never becomes
+  markup, and the database is reached only through EF Core with parameterised queries.
+- **Validation on the server**: every form and API request is validated by the core or the portal on the
+  server; nothing relies on checks in the browser.
 - **Audit**: every change, issuance, installation and sign-in event is in the activity log.
+
+To check a running installation from the outside (headers, cookies, TLS, files that must not be served,
+antiforgery, rate limit), run `tests/e2e/security-checks.sh https://<EASYCERT_HOSTNAME>` from a machine
+allowed to reach the portal. It does not sign in and changes nothing.
 
 ## Secrets
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Threading.RateLimiting;
 using EasyCert.Contracts;
 using EasyCert.Hosting;
 using EasyCert.Web;
@@ -105,9 +106,33 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     }
 });
 
+builder.Services.AddHsts(o => o.MaxAge = TimeSpan.FromDays(365));
+builder.Services.AddAntiforgery(o =>
+{
+    o.Cookie.Name = "__Host-EasyCert.Antiforgery";
+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+    o.Cookie.SameSite = SameSiteMode.Strict;
+});
+
+// Sign-in and setup forms: at most 20 submissions a minute from one address (on top of the
+// break-glass and setup-code throttling). Pages and the interactive circuit are not limited.
+builder.Services.AddRateLimiter(r =>
+{
+    r.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    r.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+        HttpMethods.IsPost(ctx.Request.Method)
+        && (ctx.Request.Path.StartsWithSegments("/Account", StringComparison.OrdinalIgnoreCase)
+            || ctx.Request.Path.StartsWithSegments("/setup", StringComparison.OrdinalIgnoreCase))
+            ? RateLimitPartition.GetFixedWindowLimiter(
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) })
+            : RateLimitPartition.GetNoLimiter("other"));
+});
+
 builder.WebHost.ConfigureKestrel(k =>
 {
     k.AddServerHeader = false;
+    k.Limits.MaxRequestBodySize = 1024 * 1024;
     k.ListenAnyIP(options.HttpsPort, l => l.UseHttps(h =>
     {
         h.ServerCertificateSelector = (_, _) => k.ApplicationServices.GetRequiredService<PortalCertificate>().Current;
@@ -126,6 +151,7 @@ if (options.TrustedProxies.Count > 0)
 }
 
 app.UseMiddleware<IpFilterMiddleware>();
+app.UseRateLimiter();
 app.Use(async (ctx, next) =>
 {
     var h = ctx.Response.Headers;
@@ -139,11 +165,16 @@ app.Use(async (ctx, next) =>
 app.UseExceptionHandler("/Error", createScopeForErrors: true);
 app.UseHsts();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+
+// Explicit, after the status code pages: the re-executed error and not-found pages go through them too.
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapStaticAssets();
-app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+// Our own Content-Security-Policy already says frame-ancestors 'none': no second, looser header.
+app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null);
 app.MapAccountEndpoints();
 
 await app.RunAsync();

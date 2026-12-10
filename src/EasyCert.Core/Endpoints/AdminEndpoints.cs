@@ -112,6 +112,24 @@ public static class AdminEndpoints
                 await alerts.RaiseAsync($"{req.Kind}:{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", m.Subject, m.Body, TimeSpan.Zero, ct);
             }
 
+            // Five failed break-glass sign-ins within 15 minutes: someone may be guessing. At most one mail an hour.
+            if (req.Kind == "break-glass-failed")
+            {
+                var since = DateTimeOffset.UtcNow.AddMinutes(-15);
+                var failures = (await db.AuditEvents.Where(e => e.Action == "security.break-glass-failed")
+                    .OrderByDescending(e => e.Id).Take(50).AsNoTracking().ToListAsync(ct)).Where(e => e.At >= since).ToList();
+                if (failures.Count >= 5)
+                {
+                    var sources = string.Join(", ", failures.Select(e => e.Target).Where(t => t.Length > 0).Distinct().Take(10));
+                    await alerts.RaiseAsync(
+                        "break-glass-failures",
+                        "Repeated failed break-glass sign-ins",
+                        $"{failures.Count} failed break-glass sign-ins to the EasyCert portal in the last 15 minutes, from: {sources}.\n\nThe portal now refuses break-glass sign-ins for 15 minutes. If this was not you, check who can reach the portal and generate a new break-glass password from the Users page.",
+                        TimeSpan.FromHours(1),
+                        ct);
+                }
+            }
+
             return Results.NoContent();
         });
     }
