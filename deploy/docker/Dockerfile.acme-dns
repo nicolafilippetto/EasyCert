@@ -10,10 +10,13 @@ ARG ACME_DNS_COMMIT=4e5a69e5fb742dde4f755b7f56aee2aea76e19bf
 WORKDIR /src
 RUN git clone --depth 1 --branch "$ACME_DNS_VERSION" https://github.com/joohoi/acme-dns.git . \
  && if [ -n "$ACME_DNS_COMMIT" ]; then test "$(git rev-parse HEAD)" = "$ACME_DNS_COMMIT"; fi \
- # acme-dns releases are rare: take the latest golang.org/x modules for their security fixes
- # (the CI image scan checks the result).
- && go get golang.org/x/crypto@latest golang.org/x/net@latest golang.org/x/text@latest \
+ # acme-dns releases are rare and this is the service exposed to the Internet: move every
+ # dependency (the DNS library included) to its latest compatible release for the security fixes,
+ # then run the upstream tests against them. The CI image scan checks the result.
+ # (The skipped test expects a mode-0000 file to be unreadable, which is not true for root.)
+ && go get -u ./... \
  && go mod tidy \
+ && CGO_ENABLED=0 go test -skip '^TestFileCheckPermissionDenied$' ./... \
  && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/acme-dns . \
  && mkdir -p /out/var/lib/acme-dns
 

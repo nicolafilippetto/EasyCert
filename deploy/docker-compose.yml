@@ -18,7 +18,8 @@ services:
     volumes:
       - ./data/acme-dns/config.cfg:/etc/acme-dns/config.cfg:ro
       - acme-dns-data:/var/lib/acme-dns
-    networks: [backend]
+    # Its own network, shared only with the core: from here the portal is unreachable.
+    networks: [dns]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -47,7 +48,7 @@ services:
     volumes:
       - core-data:/data
       - shared:/shared
-    networks: [backend]
+    networks: [backend, dns]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -93,4 +94,7 @@ volumes:
   shared:
 
 networks:
+  # core <-> web
   backend:
+  # core <-> acme-dns (the only container exposed to the Internet)
+  dns:

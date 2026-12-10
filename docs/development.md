@@ -60,6 +60,19 @@ TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
 
 `codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories. Dependabot
 (`.github/dependabot.yml`) keeps NuGet packages, actions, base images, Go and npm dependencies current.
+CI also runs weekly, so vulnerabilities published after the last change still fail a build.
+
+### Container base images
+
+The core and portal images do not run on Microsoft's `aspnet` image directly. They take the .NET
+runtime from it, but cut the Ubuntu 26.04 root filesystem themselves with
+[chisel](https://github.com/canonical/chisel), using the same slices: no shell, no package manager.
+The packages come from the Ubuntu archive at build time, so an Ubuntu security fix reaches the next
+build the day it is published, without waiting for the base image to be rebuilt. Rebuild (or tag a
+release) to pick them up. `CHISEL_VERSION` and `CHISEL_RELEASES_COMMIT` (slice definitions and the
+archive signing keys) are pinned in the Dockerfiles; update them by hand from time to time.
+
+acme-dns is a static Go binary on distroless `static`: no libc, no shell.
 
 ## Releases
 

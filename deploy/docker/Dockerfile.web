@@ -11,11 +11,50 @@ COPY src/ src/
 RUN dotnet publish src/EasyCert.Web -c Release -a "$TARGETARCH" --no-self-contained -p:UseAppHost=false -p:Version="$VERSION" -o /app \
  && mkdir -p /volumes/data
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+# .NET and ASP.NET Core runtimes for the target platform, from Microsoft's image.
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled AS dotnet
+
+# Minimal Ubuntu 26.04 root filesystem cut with Canonical's chisel: the same slices as Microsoft's
+# "chiseled" image (no shell, no package manager), but taken from the Ubuntu archive when the image
+# is built, so it carries every Ubuntu security update published so far without waiting for the
+# base image to be rebuilt. chisel checks the archive signatures with the keys of the pinned release.
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS rootfs
+ARG TARGETARCH
+ARG CHISEL_VERSION=v1.5.1
+ARG CHISEL_RELEASES_COMMIT=2e07b7ce5cf1dbbb69416d4582763044575e5511
+RUN CGO_ENABLED=0 GOBIN=/usr/local/bin go install "github.com/canonical/chisel/cmd/chisel@$CHISEL_VERSION" \
+ && git init --quiet /chisel-releases \
+ && git -C /chisel-releases fetch --quiet --depth 1 https://github.com/canonical/chisel-releases "$CHISEL_RELEASES_COMMIT" \
+ && git -C /chisel-releases checkout --quiet FETCH_HEAD
+RUN mkdir /rootfs \
+ && XDG_CACHE_HOME=/tmp/cache chisel cut --release /chisel-releases --arch "$TARGETARCH" --root /rootfs \
+      base-files_base base-files_chisel base-files_release-info ca-certificates_data \
+      libc6_libs libgcc-s1_libs libssl3t64_libs libstdc++6_libs \
+ # Package database for the vulnerability scanners that read it.
+ && mkdir -p /rootfs/var/lib/dpkg \
+ && for deb in /tmp/cache/chisel/sha512/*; do \
+      if dpkg-deb -f "$deb" > /tmp/control 2>/dev/null; then cat /tmp/control; echo "Status: install ok installed"; echo; fi; \
+    done > /rootfs/var/lib/dpkg/status \
+ && grep -q '^Package: libc6$' /rootfs/var/lib/dpkg/status \
+ # Non-root user, as in Microsoft's image.
+ && printf 'root:x:0:0:root:/root:/usr/sbin/nologin\napp:x:1654:1654::/home/app:/usr/sbin/nologin\n' > /rootfs/etc/passwd \
+ && printf 'root:x:0:\napp:x:1654:\n' > /rootfs/etc/group \
+ && install -d -m 0755 -o 1654 -g 1654 /rootfs/home/app \
+ && ln -s /usr/share/dotnet/dotnet /rootfs/usr/bin/dotnet \
+ && rm -rf /tmp/cache
+COPY --from=dotnet /usr/share/dotnet /rootfs/usr/share/dotnet
+
+FROM scratch
+COPY --from=rootfs /rootfs /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    APP_UID=1654 \
+    DOTNET_RUNNING_IN_CONTAINER=true \
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
 WORKDIR /app
 COPY --from=build /app .
-COPY --from=build --chown=$APP_UID:$APP_UID /volumes/data /data
-USER $APP_UID
+# Volume mount point owned by the non-root user.
+COPY --from=build --chown=1654:1654 /volumes/data /data
+USER 1654
 ENV ASPNETCORE_HTTP_PORTS="" \
     EasyCert__DataDirectory=/data \
     EasyCert__HttpsPort=8443

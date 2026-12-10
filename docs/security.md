@@ -11,7 +11,7 @@
 
 | Exposure | Service | Notes |
 |---|---|---|
-| Internet, UDP/TCP 53 | acme-dns | Answers DNS queries for its zone. Its API (registration and TXT updates) is not published: only the core reaches it on the Docker network. Distroless, non-root, read-only container. |
+| Internet, UDP/TCP 53 | acme-dns | Answers DNS queries for its zone. Its API (registration and TXT updates) is not published: only the core reaches it, on a Docker network that the portal is not on. Static Go binary in a distroless image (no shell, no libc, no package manager), non-root, read-only, all capabilities dropped. Not a resolver: it answers only for its own zone. |
 | Internal network, 443 | portal | IP allow-list before any page, passkeys, CSP, HSTS, `SameSite=Strict` cookies, antiforgery. |
 | Internal network, 8443 | agent API | Mutual TLS. Only enrollment (single-use tokens, rate limited) and the CA certificate are reachable without a client certificate. |
 | Docker network only, 8080 | admin API | Bearer token generated at first start (shared with the portal through a volume). |
