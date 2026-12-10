@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EasyCert.Crypto/EasyCert.Crypto.csproj" />
+    <Project Path="src/EasyCert.Acme/EasyCert.Acme.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EasyCert.Tests/EasyCert.Tests.csproj" />
+  </Folder>
+</Solution>

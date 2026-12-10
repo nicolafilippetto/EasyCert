@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);CA1707;CA1001;CA2234;CA1869;CA1711;CA2201</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EasyCert.Crypto\EasyCert.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\EasyCert.Acme\EasyCert.Acme.csproj" />
+  </ItemGroup>
+</Project>

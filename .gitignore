@@ -1,0 +1,21 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+TestResults/
+artifacts/
+publish/
+*.db
+*.db-shm
+*.db-wal
+# Local runtime data and secrets: never commit
+deploy/data/
+deploy/secrets/
+deploy/.env
+*.pfx
+*.p12
+*.key
+!**/testdata/**

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Pluggable key algorithms, CSR and certificate format helpers for EasyCert.</Description>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+</Project>
