@@ -59,7 +59,8 @@ TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
 - build (warnings are errors, .NET analyzers), unit + Pebble tests, vulnerable NuGet packages,
   end-to-end test with screenshots of the portal as an artifact;
 - Windows build and tests, single-file agent publish, and a smoke test that renders every agent window to a
-  PNG (artifact `agent-windows-screenshots`);
+  PNG (artifact `agent-windows-screenshots`). This job runs only on pushes to `main` and when the workflow is
+  started by hand (*Actions → CI → Run workflow*), not on pull requests: Windows minutes count double;
 - the three container images: build, start and health check, Trivy scan;
 - gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
 - dependency review on pull requests (public repository).
@@ -71,7 +72,7 @@ TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
 While the repository is private, the Linux jobs of `ci.yml`, `release.yml` and `pinned-versions.yml` run on a
 self-hosted runner with the labels `self-hosted` and `linux`, to save Actions minutes; once the repository is
 public they go back to `ubuntu-latest`, where minutes are free and pull requests from forks cannot reach your
-own machine. The Windows job always runs on `windows-latest`.
+own machine. The Windows job always runs on `windows-latest`, and only on `main`.
 
 The self-hosted runner (Linux, for example Ubuntu 24.04) needs:
 
