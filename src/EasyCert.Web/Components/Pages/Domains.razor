@@ -1,0 +1,115 @@
+@page "/domains"
+
+<PageTitle>Domains · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Domains</h1>
+        <p>For each name, create the CNAME record shown here once. After that every renewal works without touching your DNS again.</p>
+    </div>
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (IsAdmin)
+{
+    <div class="card">
+        <h3>Add a name</h3>
+        <EditForm Model="form" OnValidSubmit="Add">
+            <div class="btn-row">
+                <InputText @bind-Value="form.Name" placeholder="www.example.com" style="min-width:320px" />
+                <button class="btn primary" type="submit" disabled="@(Busy || string.IsNullOrWhiteSpace(form.Name))">Add</button>
+            </div>
+            <div class="hint">One entry covers the name and its wildcard (*.name). Add the apex (example.com) and any sub-name you need separately.</div>
+        </EditForm>
+    </div>
+}
+
+<div class="card">
+    @if (domains is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (domains.Count == 0)
+    {
+        <p class="empty">No domains yet.</p>
+    }
+    else
+    {
+        <table class="table">
+            <thead><tr><th>Name</th><th>CNAME record to create</th><th>Delegation</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var d in domains)
+                {
+                    <tr>
+                        <td><strong>@d.Name</strong></td>
+                        <td>
+                            <div class="codebox small"><code>@d.CnameName</code><button class="btn small" data-copy="@d.CnameName">Copy</button></div>
+                            <div class="small muted" style="margin:.2rem 0">CNAME →</div>
+                            <div class="codebox small"><code>@d.CnameTarget</code><button class="btn small" data-copy="@d.CnameTarget">Copy</button></div>
+                        </td>
+                        <td>
+                            <StatusBadge Status="@d.DelegationStatus" Label="@DelegationLabel(d.DelegationStatus)" />
+                            @if (d.DelegationMessage is not null)
+                            {
+                                <div class="small muted">@d.DelegationMessage</div>
+                            }
+                            <div class="small muted">checked <Time Value="d.LastCheckedAt" /></div>
+                        </td>
+                        <td class="actions">
+                            @if (IsAdmin)
+                            {
+                                <button class="btn small" disabled="@Busy" @onclick="() => Check(d.Id)">Check now</button>
+                                @if (confirm == d.Id)
+                                {
+                                    <button class="btn small danger" disabled="@Busy" @onclick="() => Delete(d.Id)">Confirm</button>
+                                }
+                                else
+                                {
+                                    <button class="btn small" @onclick="() => confirm = d.Id">Delete</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<DomainDto>? domains;
+    private FormModel form = new();
+    private Guid? confirm;
+
+    protected override async Task LoadAsync() => domains = await Core.DomainsAsync();
+
+    private static string DelegationLabel(string status) => status switch
+    {
+        "Ok" => "Delegated",
+        "Missing" => "CNAME not found",
+        "WrongTarget" => "Wrong target",
+        "Unchecked" => "Not checked",
+        _ => status,
+    };
+
+    private async Task Add()
+    {
+        if (await ActAsync(() => Core.CreateDomainAsync(form.Name.Trim()), "Added. Create the CNAME record shown below, then press Check now."))
+        {
+            form = new();
+        }
+    }
+
+    private Task Check(Guid id) => ActAsync(() => Core.CheckDomainAsync(id));
+
+    private async Task Delete(Guid id)
+    {
+        await ActAsync(() => Core.DeleteDomainAsync(id), "Deleted.");
+        confirm = null;
+    }
+
+    private sealed class FormModel
+    {
+        public string Name { get; set; } = "";
+    }
+}

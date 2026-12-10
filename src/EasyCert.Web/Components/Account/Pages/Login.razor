@@ -1,0 +1,74 @@
+@page "/Account/Login"
+@inject SignInManager<PortalUser> SignInManager
+@inject UserManager<PortalUser> UserManager
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<Login> Logger
+
+<PageTitle>Sign in · EasyCert</PageTitle>
+
+<h1>Sign in</h1>
+<p class="lead">Use the passkey stored on your device or security key.</p>
+<ErrorAlert Message="@error" />
+
+<EditForm Model="Input" method="post" OnSubmit="SignIn" FormName="login">
+    <div class="field">
+        <label for="username">Username</label>
+        <InputText @bind-Value="Input.UserName" id="username" autocomplete="username webauthn" placeholder="Optional with discoverable passkeys" />
+    </div>
+    <PasskeySubmit OperationKind="PasskeyOperation.Request" Name="Input.Passkey" UserNameField="Input.UserName" class="btn primary block">
+        🔑 Sign in with a passkey
+    </PasskeySubmit>
+</EditForm>
+
+<div class="divider">Lost access to your passkey? Ask an administrator for a new invitation.</div>
+<details class="details-toggle">
+    <summary>Emergency access</summary>
+    <p class="small muted">The break-glass account is for emergencies only. Every use is logged and alerted.</p>
+    <a class="btn small" href="Account/BreakGlass">Break-glass sign-in</a>
+</details>
+
+@code {
+    private string? error;
+
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SignIn()
+    {
+        if (!string.IsNullOrEmpty(Input.Passkey?.Error))
+        {
+            error = Input.Passkey.Error;
+            return;
+        }
+
+        if (string.IsNullOrEmpty(Input.Passkey?.CredentialJson))
+        {
+            error = "No passkey was provided.";
+            return;
+        }
+
+        var assertion = await SignInManager.PerformPasskeyAssertionAsync(Input.Passkey.CredentialJson);
+        if (!assertion.Succeeded || assertion.User is not { IsBreakGlass: false } user || await UserManager.IsLockedOutAsync(user))
+        {
+            Logger.LogWarning("Failed passkey sign-in");
+            error = "The passkey could not be verified.";
+            return;
+        }
+
+        // Persist the updated signature counter, then sign in.
+        await UserManager.AddOrUpdatePasskeyAsync(user, assertion.Passkey);
+        user.LastSignInAt = DateTimeOffset.UtcNow;
+        await UserManager.UpdateAsync(user);
+        await SignInManager.SignInWithClaimsAsync(user, isPersistent: false, [new System.Security.Claims.Claim("amr", "pop")]);
+        Logger.LogInformation("{User} signed in with a passkey", user.UserName);
+        RedirectManager.RedirectTo(ReturnUrl);
+    }
+
+    private sealed class InputModel
+    {
+        public string? UserName { get; set; }
+        public PasskeyInputModel? Passkey { get; set; }
+    }
+}

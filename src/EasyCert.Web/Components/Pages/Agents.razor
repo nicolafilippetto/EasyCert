@@ -1,0 +1,236 @@
+@page "/agents"
+
+<PageTitle>Servers · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Servers</h1>
+        <p>Each server runs the EasyCert agent. It connects out to EasyCert over mutual TLS and only runs the actions defined in its own local configuration.</p>
+    </div>
+    @if (IsAdmin)
+    {
+        <button class="btn primary" @onclick="() => showAdd = !showAdd">+ Add a server</button>
+    }
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (showAdd && IsAdmin)
+{
+    <div class="card">
+        <h3>Add a server</h3>
+        @if (created is null)
+        {
+            <p>Create a single-use enrollment token, then run the agent on the server with it. The server appears below as <em>waiting for approval</em>.</p>
+            <div class="btn-row">
+                <input @bind="tokenDescription" placeholder="Description, e.g. web01" style="min-width:260px" />
+                <select @bind="tokenHours">
+                    <option value="1">valid 1 hour</option>
+                    <option value="24">valid 24 hours</option>
+                    <option value="168">valid 7 days</option>
+                </select>
+                <button class="btn primary" disabled="@Busy" @onclick="CreateToken">Create token</button>
+            </div>
+        }
+        else
+        {
+            <div class="alert warn">The token is shown only once. It can be used one time, until @created.Token.ExpiresAt.ToString("yyyy-MM-dd HH:mm 'UTC'").</div>
+            <ol class="steps">
+                <li>Install the agent on the server (see the documentation) and put these two values in its <code>agentsettings.json</code>:
+                    <div class="codebox"><code>"ServerUrl": "@created.AgentEndpoint",</code><button class="btn small" data-copy="@created.AgentEndpoint">Copy</button></div>
+                    <div class="codebox"><code>"CaFingerprint": "@created.CaFingerprint",</code><button class="btn small" data-copy="@created.CaFingerprint">Copy</button></div>
+                </li>
+                <li>Define the actions the server allows (where and how certificates are installed) in the same file.</li>
+                <li>Enroll:
+                    <div class="codebox"><code>easycert-agent enroll --token @created.Secret</code><button class="btn small" data-copy="@($"easycert-agent enroll --token {created.Secret}")">Copy</button></div>
+                </li>
+                <li>Check the fingerprint the agent prints, then approve the server here.</li>
+            </ol>
+            <button class="btn" @onclick="() => { created = null; showAdd = false; }">Done</button>
+        }
+    </div>
+}
+
+@if (agents is null)
+{
+    @if (Error is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+}
+else
+{
+    var pending = agents.Where(a => a.State == "Pending").ToList();
+    @if (pending.Count > 0)
+    {
+        <div class="card" style="border-color:var(--warn)">
+            <h3>Waiting for approval</h3>
+            <p class="small muted">Approve only servers you have just enrolled yourself. A server cannot receive certificates until it is approved.</p>
+            <table class="table">
+                <thead><tr><th>Name</th><th>Host</th><th>OS / version</th><th>Enrolled</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var a in pending)
+                    {
+                        <tr>
+                            <td><strong>@a.Name</strong><div class="small muted"><code>@a.Id</code></div></td>
+                            <td>@a.Hostname</td>
+                            <td class="small">@a.Os<div class="muted">agent @a.Version</div></td>
+                            <td class="small"><Time Value="a.EnrolledAt" /></td>
+                            <td class="actions">
+                                @if (IsAdmin)
+                                {
+                                    <button class="btn small primary" disabled="@Busy" @onclick="() => Approve(a)">Approve</button>
+                                    <button class="btn small danger" disabled="@Busy" @onclick="() => Delete(a)">Reject</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <div class="card">
+        @if (agents.Count == pending.Count)
+        {
+            <p class="empty">No servers yet. Use <em>Add a server</em> to enroll the first one.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead><tr><th>Server</th><th>Status</th><th>Last seen</th><th>Actions offered</th><th>Installations</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var a in agents.Where(a => a.State != "Pending"))
+                    {
+                        <tr id="@a.Id">
+                            <td>
+                                @if (renaming == a.Id)
+                                {
+                                    <div class="btn-row">
+                                        <input @bind="newName" style="max-width:180px" />
+                                        <button class="btn small primary" @onclick="() => Rename(a)">Save</button>
+                                        <button class="btn small" @onclick="() => renaming = null">Cancel</button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <strong>@a.Name</strong>
+                                }
+                                <div class="small muted">@a.Hostname · @a.Os · agent @a.Version</div>
+                            </td>
+                            <td>
+                                @if (a.State == "Disabled")
+                                {
+                                    <StatusBadge Status="Disabled" />
+                                }
+                                else
+                                {
+                                    <StatusBadge Status="@(a.Online ? "Online" : "Offline")" />
+                                }
+                            </td>
+                            <td class="small"><Time Value="a.LastSeenAt" /></td>
+                            <td>
+                                @foreach (var x in a.Actions)
+                                {
+                                    <span class="chip" title="@x.Description">@x.Name · @x.Type</span>
+                                }
+                                @if (a.Actions.Count == 0)
+                                {
+                                    <span class="small muted">none configured</span>
+                                }
+                            </td>
+                            <td>@a.DeploymentCount @if (a.FailedDeployments > 0) { <span class="badge bad">@a.FailedDeployments failed</span> }</td>
+                            <td class="actions">
+                                @if (IsAdmin)
+                                {
+                                    <button class="btn small" @onclick="() => { renaming = a.Id; newName = a.Name; }">Rename</button>
+                                    @if (a.State == "Disabled")
+                                    {
+                                        <button class="btn small" disabled="@Busy" @onclick="() => Approve(a)">Enable</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn small" disabled="@Busy" @onclick="() => Disable(a)">Disable</button>
+                                    }
+                                    @if (confirm == a.Id)
+                                    {
+                                        <button class="btn small danger" disabled="@Busy" @onclick="() => Delete(a)">Confirm</button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn small" @onclick="() => confirm = a.Id">Delete</button>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+
+    @if (IsAdmin && tokens.Any(t => t.UsedAt is null && t.ExpiresAt > DateTimeOffset.UtcNow))
+    {
+        <div class="card">
+            <h3>Unused enrollment tokens</h3>
+            <table class="table">
+                <thead><tr><th>Description</th><th>Created</th><th>Expires</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var t in tokens.Where(t => t.UsedAt is null && t.ExpiresAt > DateTimeOffset.UtcNow))
+                    {
+                        <tr>
+                            <td>@t.Description<div class="small muted">@t.CreatedBy</div></td>
+                            <td class="small"><Time Value="t.CreatedAt" /></td>
+                            <td class="small"><Time Value="t.ExpiresAt" /></td>
+                            <td class="actions"><button class="btn small" disabled="@Busy" @onclick="() => RevokeToken(t.Id)">Revoke</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private List<AgentDto>? agents;
+    private List<EnrollmentTokenDto> tokens = [];
+    private CreatedEnrollmentToken? created;
+    private bool showAdd;
+    private string tokenDescription = "";
+    private int tokenHours = 24;
+    private Guid? renaming;
+    private Guid? confirm;
+    private string newName = "";
+
+    protected override async Task LoadAsync()
+    {
+        agents = await Core.AgentsAsync();
+        if (IsAdmin)
+        {
+            tokens = await Core.EnrollmentTokensAsync();
+        }
+    }
+
+    private Task CreateToken() => ActAsync(async () =>
+    {
+        created = await Core.CreateEnrollmentTokenAsync(new CreateEnrollmentTokenRequest(string.IsNullOrWhiteSpace(tokenDescription) ? "server" : tokenDescription.Trim(), tokenHours));
+        tokenDescription = "";
+    });
+
+    private Task Approve(AgentDto a) => ActAsync(() => Core.ApproveAgentAsync(a.Id), $"{a.Name} approved.");
+
+    private Task Disable(AgentDto a) => ActAsync(() => Core.DisableAgentAsync(a.Id), $"{a.Name} disabled: it can no longer fetch certificates.");
+
+    private async Task Delete(AgentDto a)
+    {
+        await ActAsync(() => Core.DeleteAgentAsync(a.Id), $"{a.Name} removed.");
+        confirm = null;
+    }
+
+    private async Task Rename(AgentDto a)
+    {
+        await ActAsync(() => Core.RenameAgentAsync(a.Id, newName.Trim()));
+        renaming = null;
+    }
+
+    private Task RevokeToken(Guid id) => ActAsync(() => Core.DeleteEnrollmentTokenAsync(id), "Token revoked.");
+}

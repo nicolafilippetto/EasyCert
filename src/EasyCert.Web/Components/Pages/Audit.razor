@@ -1,0 +1,49 @@
+@page "/audit"
+
+<PageTitle>Activity log · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Activity log</h1>
+        <p>Every change, issuance, installation and security event.</p>
+    </div>
+    <button class="btn" @onclick="ReloadAsync">↻ Refresh</button>
+</div>
+<Messages Error="@Error" />
+
+<div class="card">
+    <div class="field" style="max-width:320px"><input placeholder="Filter…" @bind="filter" @bind:event="oninput" /></div>
+    @if (events is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else
+    {
+        <table class="table">
+            <thead><tr><th>When (UTC)</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead>
+            <tbody>
+                @foreach (var e in Filtered)
+                {
+                    <tr>
+                        <td class="small" style="white-space:nowrap">@e.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        <td class="small">@e.Actor</td>
+                        <td><span class="badge @(e.Action.Contains("fail", StringComparison.OrdinalIgnoreCase) || e.Action.Contains("break-glass", StringComparison.OrdinalIgnoreCase) ? "bad" : "info")">@e.Action</span></td>
+                        <td class="small">@e.Target</td>
+                        <td class="small muted">@e.Details</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<AuditEventDto>? events;
+    private string filter = "";
+
+    private IEnumerable<AuditEventDto> Filtered => string.IsNullOrWhiteSpace(filter)
+        ? events ?? []
+        : (events ?? []).Where(e => $"{e.Actor} {e.Action} {e.Target} {e.Details}".Contains(filter, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task LoadAsync() => events = await Core.AuditAsync(500);
+}

@@ -6,6 +6,9 @@
 #   3. issues a certificate with dns-01 through acme-dns and has the agent install it,
 #   4. forces a renewal and checks the agent installs the new certificate.
 #
+#   5. (PORTAL_UI=1, or auto when Playwright is installed) drives the portal in Chromium with a
+#      virtual passkey: break-glass sign-in, invitation, passkey registration and sign-in.
+#
 # Needs: dotnet, jq, curl, and these binaries in $TOOLS (default /opt/tools):
 #   pebble, pebble-challtestsrv, acme-dns, e2e-dnsproxy   (see .github/workflows/ci.yml)
 # and PEBBLE_TEST_DIR pointing at Pebble's "test" folder (certificates).
@@ -174,6 +177,30 @@ wait_for "renewal" "api GET /certificates/$CERT_ID | jq -e '.certificate.thumbpr
 THUMB2="$(api GET "/certificates/$CERT_ID" | jq -r .certificate.thumbprint)"
 wait_for "re-installation" "test -f '$WORK/agent/out/web/reloaded-$THUMB2'"
 wait_for "report" "api GET /certificates/$CERT_ID | jq -e '.deployments[0].upToDate == true'"
+
+PORTAL_UI="${PORTAL_UI:-auto}"
+if [[ "$PORTAL_UI" == auto ]]; then
+  if (cd "$ROOT/tests/e2e" && node -e "require('playwright')") >/dev/null 2>&1; then PORTAL_UI=1; else PORTAL_UI=0; echo "(Playwright not installed: portal UI test skipped)"; fi
+fi
+if [[ "$PORTAL_UI" == 1 ]]; then
+  step "Portal: break-glass, invitation, passkey sign-in (virtual authenticator)"
+  dotnet publish "$ROOT/src/EasyCert.Web" -c "$CONFIG" -o "$WORK/web-bin" -v q -nologo >/dev/null
+  head -c 32 /dev/urandom | base64 | tr -d '\n/+=' >"$WORK/breakglass"
+  # Started from its folder so the published static assets are found.
+  start web env -C "$WORK/web-bin" \
+    EasyCert__DataDirectory="$WORK/web" \
+    EasyCert__CoreUrl=http://127.0.0.1:18080/ \
+    EasyCert__CoreApiTokenFile="$WORK/core/api-token" \
+    EasyCert__HttpsPort=18444 \
+    EasyCert__PublicHostname=localhost \
+    EasyCert__BreakGlass__PasswordFile="$WORK/breakglass" \
+    dotnet EasyCert.Web.dll
+  wait_for "portal" "curl -skf https://localhost:18444/healthz"
+  SHOTS="${SCREENSHOTS:-$WORK/screenshots}"
+  (cd "$ROOT/tests/e2e" && node portal-ui.cjs https://localhost:18444/ "$WORK/breakglass" "$SHOTS")
+  api GET /audit | jq -e 'map(.action) | index("security.break-glass-login") != null' >/dev/null
+  echo "Screenshots in $SHOTS"
+fi
 
 step "Disabling the agent cuts it off"
 api POST "/agents/$AGENT_ID/disable" >/dev/null

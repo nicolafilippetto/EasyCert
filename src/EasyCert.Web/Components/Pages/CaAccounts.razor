@@ -1,0 +1,133 @@
+@page "/ca-accounts"
+
+<PageTitle>Certificate authorities · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Certificate authorities</h1>
+        <p>Any CA that speaks ACME works: Let's Encrypt, or commercial CAs such as DigiCert with External Account Binding (EAB).</p>
+    </div>
+    @if (IsAdmin)
+    {
+        <button class="btn primary" @onclick="() => showForm = !showForm">+ Add a CA account</button>
+    }
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (showForm && meta is not null)
+{
+    <div class="card">
+        <h3>New CA account</h3>
+        <div class="btn-row" style="margin-bottom:1rem">
+            @foreach (var p in meta.CaPresets)
+            {
+                <button class="btn small @(form.DirectoryUrl == p.DirectoryUrl ? "primary" : "")" type="button" title="@p.Notes" @onclick="() => Pick(p)">@p.Name</button>
+            }
+        </div>
+        <EditForm Model="form" OnValidSubmit="Create">
+            <DataAnnotationsValidator />
+            <div class="grid two">
+                <div class="field"><label>Name</label><InputText @bind-Value="form.Name" /><ValidationMessage For="() => form.Name" /></div>
+                <div class="field"><label>ACME directory URL</label><InputText @bind-Value="form.DirectoryUrl" /><ValidationMessage For="() => form.DirectoryUrl" /></div>
+                <div class="field"><label>Contact email (optional)</label><InputText @bind-Value="form.Email" placeholder="pki-team@example.com" /><div class="hint">The CA sends expiry and policy notices here.</div></div>
+                <div class="field">
+                    <label>Account key</label>
+                    <InputSelect @bind-Value="form.KeyAlgorithm">
+                        @foreach (var k in meta.KeyAlgorithms)
+                        {
+                            <option value="@k.Id">@k.DisplayName</option>
+                        }
+                    </InputSelect>
+                </div>
+                <div class="field"><label>EAB key ID @(eabRequired ? "" : "(optional)")</label><InputText @bind-Value="form.EabKeyId" autocomplete="off" /></div>
+                <div class="field"><label>EAB HMAC key @(eabRequired ? "" : "(optional)")</label><InputText type="password" @bind-Value="form.EabHmacKey" autocomplete="off" /><div class="hint">Used once to bind the account, then encrypted at rest.</div></div>
+            </div>
+            <label class="checkbox"><InputCheckbox @bind-Value="form.Agree" /> I agree to this CA's terms of service</label>
+            <div class="btn-row" style="margin-top:1rem">
+                <button class="btn primary" type="submit" disabled="@(Busy || !form.Agree)">@(Busy ? "Registering…" : "Register account")</button>
+                <button class="btn" type="button" @onclick="() => showForm = false">Cancel</button>
+            </div>
+        </EditForm>
+    </div>
+}
+
+<div class="card">
+    @if (accounts is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (accounts.Count == 0)
+    {
+        <p class="empty">No CA accounts yet.</p>
+    }
+    else
+    {
+        <table class="table">
+            <thead><tr><th>Name</th><th>Directory</th><th>Key</th><th>Certificates</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var a in accounts)
+                {
+                    <tr>
+                        <td><strong>@a.Name</strong>@if (a.UsesEab) { <span class="chip">EAB</span> }<div class="small muted">@a.Email</div></td>
+                        <td class="small"><code>@a.DirectoryUrl</code></td>
+                        <td><span class="chip">@a.KeyAlgorithm</span></td>
+                        <td>@a.CertificateCount</td>
+                        <td class="actions">
+                            @if (IsAdmin && a.CertificateCount == 0)
+                            {
+                                <button class="btn small" disabled="@Busy" @onclick="() => Delete(a.Id)">Delete</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<CaAccountDto>? accounts;
+    private MetaInfo? meta;
+    private bool showForm;
+    private bool eabRequired;
+    private FormModel form = new();
+
+    protected override async Task LoadAsync()
+    {
+        accounts = await Core.CaAccountsAsync();
+        meta ??= await Core.MetaAsync();
+        form.KeyAlgorithm ??= meta.KeyAlgorithms.FirstOrDefault(k => k.IsDefault)?.Id;
+    }
+
+    private void Pick(CaPreset p)
+    {
+        form.Name = p.Name;
+        form.DirectoryUrl = p.DirectoryUrl;
+        eabRequired = p.RequiresEab;
+    }
+
+    private async Task Create()
+    {
+        var f = form;
+        if (await ActAsync(() => Core.CreateCaAccountAsync(new CreateCaAccountRequest(f.Name.Trim(), f.DirectoryUrl.Trim(), Blank(f.Email), Blank(f.EabKeyId), Blank(f.EabHmacKey), f.KeyAlgorithm, f.Agree)), "Account registered with the CA."))
+        {
+            showForm = false;
+            form = new() { KeyAlgorithm = f.KeyAlgorithm };
+        }
+    }
+
+    private Task Delete(Guid id) => ActAsync(() => Core.DeleteCaAccountAsync(id), "Deleted.");
+
+    private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private sealed class FormModel
+    {
+        [System.ComponentModel.DataAnnotations.Required] public string Name { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.Url] public string DirectoryUrl { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.EmailAddress] public string? Email { get; set; }
+        public string? EabKeyId { get; set; }
+        public string? EabHmacKey { get; set; }
+        public string? KeyAlgorithm { get; set; }
+        public bool Agree { get; set; }
+    }
+}

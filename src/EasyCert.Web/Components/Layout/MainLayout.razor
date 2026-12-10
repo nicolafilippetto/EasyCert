@@ -1,0 +1,29 @@
+@inherits LayoutComponentBase
+<div class="shell">
+    <nav class="sidebar">
+        <div class="brand"><span class="brand-mark">✓</span> EasyCert</div>
+        <NavLink class="nav-link" href="" Match="NavLinkMatch.All"><span class="nav-icon">◧</span> Dashboard</NavLink>
+        <NavLink class="nav-link" href="certificates"><span class="nav-icon">🔒</span> Certificates</NavLink>
+        <NavLink class="nav-link" href="agents"><span class="nav-icon">🖥</span> Servers</NavLink>
+        <NavLink class="nav-link" href="domains"><span class="nav-icon">🌐</span> Domains</NavLink>
+        <div class="nav-section">Settings</div>
+        <NavLink class="nav-link" href="ca-accounts"><span class="nav-icon">🏛</span> Certificate authorities</NavLink>
+        <AuthorizeView Policy="Admin">
+            <NavLink class="nav-link" href="users"><span class="nav-icon">👥</span> Users</NavLink>
+        </AuthorizeView>
+        <NavLink class="nav-link" href="audit"><span class="nav-icon">📜</span> Activity log</NavLink>
+        <div class="sidebar-footer">
+            <AuthorizeView>
+                <div>@context.User.Identity?.Name</div>
+                <a href="Account/Passkeys" style="color:#9fb4ff">Passkeys</a> ·
+                <form action="Account/Logout" method="post">
+                    <AntiforgeryToken />
+                    <button type="submit">Sign out</button>
+                </form>
+            </AuthorizeView>
+        </div>
+    </nav>
+    <main class="content">
+        @Body
+    </main>
+</div>

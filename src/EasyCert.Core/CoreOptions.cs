@@ -76,7 +76,10 @@ public sealed class AlertOptions
     public List<string> Recipients { get; set; } = [];
 
     /// <summary>Send an expiry warning when a certificate crosses each of these thresholds.</summary>
-    public List<int> ExpiryWarningDays { get; set; } = [21, 14, 7, 3, 1];
+    /// <summary>Days before expiry at which a warning is mailed. Empty = 21, 14, 7, 3, 1.</summary>
+    public List<int> ExpiryWarningDays { get; set; } = [];
+
+    public IReadOnlyList<int> EffectiveExpiryWarningDays => ExpiryWarningDays.Count > 0 ? ExpiryWarningDays.Distinct().ToList() : [21, 14, 7, 3, 1];
 
     public int AgentOfflineMinutes { get; set; } = 60;
 

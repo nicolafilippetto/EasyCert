@@ -1,0 +1,40 @@
+@* Accessible SVG donut chart, no JavaScript. *@
+<div class="donut-wrap">
+    <svg width="@Size" height="@Size" viewBox="0 0 42 42" role="img" aria-label="@Title">
+        <title>@Title</title>
+        <circle cx="21" cy="21" r="15.915" fill="transparent" stroke="var(--idle-soft)" stroke-width="5" />
+        @{
+            var total = Slices.Sum(s => s.Value);
+            double offset = 25;
+        }
+        @if (total > 0)
+        {
+            @foreach (var s in Slices.Where(s => s.Value > 0))
+            {
+                var pct = 100.0 * s.Value / total;
+                <circle cx="21" cy="21" r="15.915" fill="transparent" stroke="@s.Color" stroke-width="5"
+                        stroke-dasharray="@($"{pct.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} {(100 - pct).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}")"
+                        stroke-dashoffset="@offset.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)">
+                    <title>@s.Label: @s.Value</title>
+                </circle>
+                offset = (offset - pct + 100) % 100;
+            }
+        }
+        @Svg.Text(21, 21, total.ToString(System.Globalization.CultureInfo.InvariantCulture), extra: "dominant-baseline=\"central\" style=\"font-size:8px;font-weight:700;fill:var(--text)\"")
+        @Svg.Text(21, 28, CenterLabel, extra: "style=\"font-size:3.2px;fill:var(--muted)\"")
+    </svg>
+    <div class="chart-legend" style="flex-direction:column">
+        @foreach (var s in Slices)
+        {
+            <span><i style="background:@s.Color"></i>@s.Label <strong>@s.Value</strong></span>
+        }
+    </div>
+</div>
+@code {
+    public sealed record Slice(string Label, int Value, string Color);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Slice> Slices { get; set; } = [];
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string CenterLabel { get; set; } = "";
+    [Parameter] public int Size { get; set; } = 160;
+}

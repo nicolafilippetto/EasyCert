@@ -1,0 +1,104 @@
+@page "/Account/Passkeys"
+@attribute [Authorize]
+@using System.Buffers.Text
+@inject UserManager<PortalUser> UserManager
+@inject SignInManager<PortalUser> SignInManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Passkeys · EasyCert</PageTitle>
+
+<h1>Your passkeys</h1>
+<p class="lead">Register a second passkey (for example a security key) so you never get locked out.</p>
+<ErrorAlert Message="@message" Success="@(message?.StartsWith("Error", StringComparison.Ordinal) == false)" />
+
+@if (user?.IsBreakGlass == true)
+{
+    <p class="muted">The break-glass account cannot have passkeys.</p>
+}
+else if (passkeys is not null)
+{
+    <table class="table">
+        @foreach (var p in passkeys)
+        {
+            var id = Base64Url.EncodeToString(p.CredentialId);
+            <tr>
+                <td>@PasskeyAuthenticators.GetDisplayName(p)<div class="small muted">Added @p.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd")</div></td>
+                <td class="actions">
+                    @if (passkeys.Count > 1)
+                    {
+                        <form method="post" @formname="@($"del-{id}")" @onsubmit="() => Delete(id)">
+                            <AntiforgeryToken />
+                            <button class="btn small danger" type="submit">Remove</button>
+                        </form>
+                    }
+                </td>
+            </tr>
+        }
+    </table>
+    <form method="post" @formname="add-passkey" @onsubmit="Add" style="margin-top:1rem">
+        <AntiforgeryToken />
+        <PasskeySubmit OperationKind="PasskeyOperation.Create" Name="Input" class="btn primary">Add a passkey</PasskeySubmit>
+    </form>
+}
+<p class="small" style="margin-top:1.5rem"><a href="">← Back to the dashboard</a></p>
+
+@code {
+    private PortalUser? user;
+    private IList<UserPasskeyInfo>? passkeys;
+    private string? message;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm(FormName = "add-passkey")] private PasskeyInputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        user = await UserManager.GetUserAsync(HttpContext.User);
+        if (user is not null)
+        {
+            passkeys = await UserManager.GetPasskeysAsync(user);
+        }
+    }
+
+    private async Task Add()
+    {
+        if (user is null || user.IsBreakGlass)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(Input.CredentialJson))
+        {
+            message = "Error: " + (Input.Error ?? "the browser did not provide a passkey.");
+            return;
+        }
+
+        var attestation = await SignInManager.PerformPasskeyAttestationAsync(Input.CredentialJson);
+        if (!attestation.Succeeded)
+        {
+            message = "Error: " + attestation.Failure.Message;
+            return;
+        }
+
+        if (PasskeyAuthenticators.TryGetDefaultDisplayName(attestation.Passkey, out var name))
+        {
+            attestation.Passkey.Name = name;
+        }
+
+        await UserManager.AddOrUpdatePasskeyAsync(user, attestation.Passkey);
+        passkeys = await UserManager.GetPasskeysAsync(user);
+        message = "Passkey added.";
+    }
+
+    private async Task Delete(string id)
+    {
+        if (user is null || passkeys is not { Count: > 1 })
+        {
+            return;
+        }
+
+        await UserManager.RemovePasskeyAsync(user, Base64Url.DecodeFromChars(id));
+        passkeys = await UserManager.GetPasskeysAsync(user);
+        message = "Passkey removed.";
+    }
+}

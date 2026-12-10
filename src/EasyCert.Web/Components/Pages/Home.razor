@@ -1,0 +1,132 @@
+@page "/"
+@implements IDisposable
+
+<PageTitle>Dashboard · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Dashboard</h1>
+        <p>Certificates, servers and renewals at a glance. Refreshes every minute.</p>
+    </div>
+    <button class="btn" @onclick="ReloadAsync">↻ Refresh</button>
+</div>
+<Messages Error="@Error" />
+
+@if (d is not null)
+{
+    <div class="grid kpis">
+        <a class="kpi" href="certificates"><div class="label">Certificates</div><div class="value">@d.Certificates</div><div class="sub">@d.Valid valid</div></a>
+        <div class="kpi @(d.ExpiringSoon > 0 ? "warn" : "ok")"><div class="label">Expiring soon</div><div class="value">@d.ExpiringSoon</div><div class="sub">within the warning window</div></div>
+        <div class="kpi @(d.Expired + d.Errors > 0 ? "bad" : "ok")"><div class="label">Expired / failing</div><div class="value">@(d.Expired + d.Errors)</div><div class="sub">@d.Expired expired · @d.Errors renewal errors</div></div>
+        <a class="kpi @(d.AgentsOffline > 0 ? "warn" : "ok")" href="agents"><div class="label">Servers online</div><div class="value">@d.AgentsOnline<span class="small muted"> / @(d.AgentsOnline + d.AgentsOffline)</span></div><div class="sub">@(d.AgentsPending > 0 ? $"{d.AgentsPending} waiting for approval" : "none waiting for approval")</div></a>
+        <div class="kpi @(d.DeploymentsFailed > 0 ? "bad" : "ok")"><div class="label">Installations</div><div class="value">@d.DeploymentsOk</div><div class="sub">@d.DeploymentsFailed failed · @d.DeploymentsPending pending</div></div>
+    </div>
+
+    @if (d.AgentsPending > 0)
+    {
+        <div class="alert warn"><a href="agents">@d.AgentsPending server(s)</a> enrolled and waiting for your approval.</div>
+    }
+
+    <div class="grid three">
+        <div class="card">
+            <h3>Certificate health</h3>
+            <DonutChart Slices="health" CenterLabel="certificates" Title="Certificate health" />
+        </div>
+        <div class="card">
+            <h3>Expiry timeline</h3>
+            <BarChart Bars="@d.ExpiryTimeline.Select(b => new BarChart.Bar(b.Label, [b.Count])).ToList()" Title="Certificates by time to expiry" />
+        </div>
+        <div class="card">
+            <h3>Renewals, last 30 days</h3>
+            <BarChart Bars="@d.RenewalHistory.Select(p => new BarChart.Bar(p.Day.ToString("dd", System.Globalization.CultureInfo.InvariantCulture), [p.Succeeded, p.Failed])).ToList()"
+                      Colors="@(["var(--ok)", "var(--bad)"])" SeriesNames="@(["Succeeded", "Failed"])" Title="Renewals per day" />
+        </div>
+    </div>
+
+    <div class="grid two">
+        <div class="card">
+            <h3>Next to expire</h3>
+            @if (d.NextExpiring.Count == 0)
+            {
+                <p class="empty">No certificates issued yet. <a href="certificates">Add one</a>.</p>
+            }
+            else
+            {
+                <table class="table">
+                    <thead><tr><th>Certificate</th><th>Status</th><th>Expires</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in d.NextExpiring)
+                        {
+                            <tr>
+                                <td><a href="certificates/@c.Id">@c.Name</a><div class="small muted">@string.Join(", ", c.DnsNames)</div></td>
+                                <td><StatusBadge Status="@c.Status" /></td>
+                                <td><Expiry NotAfter="c.NotAfter" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+        <div class="card">
+            <h3>Recent activity</h3>
+            @if (d.RecentEvents.Count == 0)
+            {
+                <p class="empty">Nothing yet.</p>
+            }
+            else
+            {
+                <table class="table">
+                    <tbody>
+                        @foreach (var e in d.RecentEvents)
+                        {
+                            <tr>
+                                <td><strong>@e.Action</strong> <span class="muted">@e.Target</span><div class="small muted">@e.Actor</div></td>
+                                <td class="small" style="text-align:right"><Time Value="e.At" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <p class="small"><a href="audit">Full activity log →</a></p>
+            }
+        </div>
+    </div>
+}
+else if (Error is null)
+{
+    <p class="muted">Loading…</p>
+}
+
+@code {
+    private DashboardDto? d;
+    private List<DonutChart.Slice> health = [];
+    private Timer? timer;
+
+    protected override async Task LoadAsync()
+    {
+        d = await Core.DashboardAsync();
+        var good = Math.Max(0, d.Valid - d.ExpiringSoon);
+        var pending = Math.Max(0, d.Certificates - d.Valid - d.Expired - d.Errors);
+        health =
+        [
+            new("Valid", good, "var(--ok)"),
+            new("Expiring soon", d.ExpiringSoon, "var(--warn)"),
+            new("Expired or failing", d.Expired + d.Errors, "var(--bad)"),
+            new("Pending / disabled", pending, "var(--idle)"),
+        ];
+        Error = null;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && RendererInfo.IsInteractive)
+        {
+            timer = new Timer(_ => InvokeAsync(async () =>
+            {
+                await ReloadAsync();
+                StateHasChanged();
+            }), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        }
+    }
+
+    public void Dispose() => timer?.Dispose();
+}

@@ -1,0 +1,57 @@
+@using System.Globalization
+@* Simple SVG bar chart (single or stacked series), no JavaScript. *@
+@{
+    const int width = 340, height = 180, left = 26, bottom = 22, top = 8;
+    var max = Math.Max(1, Bars.Max(b => b.Values.Sum()));
+    var step = (double)(width - left) / Math.Max(1, Bars.Count);
+    var barWidth = Math.Max(2, step * 0.62);
+    string F(double d) => d.ToString("0.##", CultureInfo.InvariantCulture);
+}
+<svg viewBox="0 0 @width @height" width="100%" role="img" aria-label="@Title" preserveAspectRatio="xMidYMid meet">
+    <title>@Title</title>
+    @for (var i = 0; i <= 2; i++)
+    {
+        var y = top + (height - top - bottom) * i / 2.0;
+        var label = (int)Math.Round(max * (1 - i / 2.0));
+        <line x1="@left" x2="@width" y1="@F(y)" y2="@F(y)" class="gridline" stroke-dasharray="3 3" />
+        @Svg.Text(left - 6, y + 4, label.ToString(CultureInfo.InvariantCulture), "end", "axis")
+    }
+    @for (var i = 0; i < Bars.Count; i++)
+    {
+        var bar = Bars[i];
+        var x = left + i * step + (step - barWidth) / 2;
+        double baseY = height - bottom;
+        @for (var s = 0; s < bar.Values.Count; s++)
+        {
+            var h = (height - top - bottom) * bar.Values[s] / (double)max;
+            if (h > 0)
+            {
+                baseY -= h;
+                <rect x="@F(x)" y="@F(baseY)" width="@F(barWidth)" height="@F(h)" rx="2" fill="@Colors[s % Colors.Count]">
+                    <title>@bar.Label: @string.Join(", ", bar.Values.Select((v, k) => $"{(k < SeriesNames.Count ? SeriesNames[k] : "")} {v}"))</title>
+                </rect>
+            }
+        }
+        @if (Bars.Count <= 7 || i % (int)Math.Ceiling(Bars.Count / 6.0) == 0)
+        {
+            @Svg.Text(x + barWidth / 2, height - 6, bar.Label, "middle", "axis")
+        }
+    }
+</svg>
+@if (SeriesNames.Count > 1)
+{
+    <div class="chart-legend">
+        @for (var s = 0; s < SeriesNames.Count; s++)
+        {
+            <span><i style="background:@Colors[s % Colors.Count]"></i>@SeriesNames[s]</span>
+        }
+    </div>
+}
+@code {
+    public sealed record Bar(string Label, IReadOnlyList<int> Values);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Bar> Bars { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Colors { get; set; } = ["var(--primary)"];
+    [Parameter] public IReadOnlyList<string> SeriesNames { get; set; } = [];
+    [Parameter] public string Title { get; set; } = "";
+}

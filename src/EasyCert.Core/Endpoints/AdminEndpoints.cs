@@ -91,6 +91,11 @@ public static class AdminEndpoints
         // Security events raised by the portal (e.g. break-glass sign-in): audited and mailed at once.
         api.MapPost("/security-events", async (SecurityEventRequest req, CoreDbContext db, Audit audit, AlertService alerts, CancellationToken ct) =>
         {
+            if (req.Kind is not { Length: > 0 and <= 40 } || !req.Kind.All(ch => char.IsAsciiLetterLower(ch) || ch == '-'))
+            {
+                return Bad("Invalid event kind.");
+            }
+
             audit.Record(req.Actor, "security." + req.Kind, req.RemoteIp ?? "", req.Details);
             await db.SaveChangesAsync(ct);
             if (req.Kind == "break-glass-login")
@@ -123,11 +128,11 @@ public static class AdminEndpoints
             var buckets = new (string Label, Func<TimeSpan, bool> Match)[]
             {
                 ("Expired", t => t <= TimeSpan.Zero),
-                ("< 7 days", t => t > TimeSpan.Zero && t.TotalDays < 7),
-                ("7-14 days", t => t.TotalDays is >= 7 and < 14),
-                ("14-30 days", t => t.TotalDays is >= 14 and < 30),
-                ("30-60 days", t => t.TotalDays is >= 30 and < 60),
-                ("60+ days", t => t.TotalDays >= 60),
+                ("<7 d", t => t > TimeSpan.Zero && t.TotalDays < 7),
+                ("7-14 d", t => t.TotalDays is >= 7 and < 14),
+                ("14-30 d", t => t.TotalDays is >= 14 and < 30),
+                ("30-60 d", t => t.TotalDays is >= 30 and < 60),
+                ("60+ d", t => t.TotalDays >= 60),
             };
             var timeline = buckets.Select(b => new ExpiryBucket(b.Label, certs.Count(c => c.CurrentVersion is { } v && b.Match(v.NotAfter - now)))).ToList();
 
@@ -303,6 +308,18 @@ public static class AdminEndpoints
                 cert.ToDto(),
                 versions.OrderByDescending(v => v.NotBefore).Select(v => v.ToDto()).ToList(),
                 deployments.Select(d => d.ToDto()).ToList()));
+        });
+
+        // Lets the portal use a certificate managed by EasyCert for its own HTTPS endpoint.
+        api.MapGet("/certificates/by-name/{name}/material", async (string name, CoreDbContext db, SecretProtector protector, CancellationToken ct) =>
+        {
+            var cert = await db.Certificates.Include(c => c.CurrentVersion).AsNoTracking().FirstOrDefaultAsync(c => c.Name == name, ct);
+            if (cert?.CurrentVersion is not { } v)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(new CertificateMaterial(Guid.Empty, cert.Id, v.Thumbprint, v.FullChainPem, protector.Unprotect(v.PrivateKeyProtected), cert.DnsNames, v.NotAfter));
         });
 
         api.MapPost("/certificates", async (CreateCertificateRequest req, HttpContext http, CoreDbContext db, KeyAlgorithms algorithms, Audit audit, RenewalWorker worker, CancellationToken ct) =>

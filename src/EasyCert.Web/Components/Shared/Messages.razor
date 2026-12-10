@@ -1,0 +1,6 @@
+<ErrorAlert Message="@Error" />
+<ErrorAlert Message="@Notice" Success="true" />
+@code {
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string? Notice { get; set; }
+}

@@ -1,0 +1,29 @@
+@if (Value is { } v)
+{
+    var ago = DateTimeOffset.UtcNow - v;
+    <span title="@v.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")">@Describe(ago, v)</span>
+}
+else
+{
+    <span class="muted">@Empty</span>
+}
+@code {
+    [Parameter] public DateTimeOffset? Value { get; set; }
+    [Parameter] public string Empty { get; set; } = "never";
+
+    private static string Describe(TimeSpan ago, DateTimeOffset v)
+    {
+        var future = ago < TimeSpan.Zero;
+        var span = ago.Duration();
+        var text = span.TotalSeconds < 60 ? null
+            : span.TotalMinutes < 60 ? $"{(int)span.TotalMinutes} min"
+            : span.TotalHours < 48 ? $"{(int)span.TotalHours} h"
+            : null;
+        if (text is null)
+        {
+            return span.TotalSeconds < 60 ? (future ? "now" : "just now") : v.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return future ? $"in {text}" : $"{text} ago";
+    }
+}

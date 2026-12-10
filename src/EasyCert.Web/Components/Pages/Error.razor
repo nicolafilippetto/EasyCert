@@ -1,0 +1,13 @@
+@page "/Error"
+@attribute [AllowAnonymous]
+@inherits ComponentBase
+@layout AuthLayout
+@attribute [ExcludeFromInteractiveRouting]
+<PageTitle>Error · EasyCert</PageTitle>
+<h1>Something went wrong</h1>
+<p class="muted">The error was logged. Request id: @requestId</p>
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+    private string? requestId;
+    protected override void OnInitialized() => requestId = System.Diagnostics.Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

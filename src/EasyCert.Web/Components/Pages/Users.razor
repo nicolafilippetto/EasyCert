@@ -1,0 +1,157 @@
+@page "/users"
+@attribute [Authorize(Policy = "Admin")]
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@inject UserManager<PortalUser> UserManager
+@inject Invitations Invitations
+@inject NavigationManager Nav
+
+<PageTitle>Users · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Users</h1>
+        <p>People sign in with passkeys only. Invite someone, send them the link, and they create their passkey on first visit.</p>
+    </div>
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+<div class="card">
+    <h3>Invite a user</h3>
+    <EditForm Model="form" OnValidSubmit="InviteUser">
+        <DataAnnotationsValidator />
+        <div class="grid three">
+            <div class="field"><label>Username</label><InputText @bind-Value="form.UserName" autocomplete="off" /><ValidationMessage For="() => form.UserName" /></div>
+            <div class="field"><label>Display name</label><InputText @bind-Value="form.DisplayName" /></div>
+            <div class="field">
+                <label>Role</label>
+                <InputSelect @bind-Value="form.Role">
+                    <option value="@Roles.Admin">Administrator: can change everything</option>
+                    <option value="@Roles.Viewer">Viewer: read-only</option>
+                </InputSelect>
+            </div>
+        </div>
+        <button class="btn primary" type="submit" disabled="@Busy">Create invitation</button>
+    </EditForm>
+    @if (inviteLink is not null)
+    {
+        <div class="alert warn" style="margin-top:1rem">
+            Send this link to the user over a trusted channel. It works once and expires in @((int)Invitations.Lifetime.TotalHours) hours.
+            <div class="codebox" style="margin-top:.5rem"><code>@inviteLink</code><button class="btn small" data-copy="@inviteLink">Copy</button></div>
+        </div>
+    }
+</div>
+
+<div class="card">
+    <table class="table">
+        <thead><tr><th>User</th><th>Role</th><th>Passkeys</th><th>Last sign-in</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var u in users)
+            {
+                <tr>
+                    <td><strong>@u.User.UserName</strong>@if (u.User.IsBreakGlass) { <span class="badge warn">break-glass</span> }<div class="small muted">@u.User.DisplayName</div></td>
+                    <td>@string.Join(", ", u.Roles)</td>
+                    <td>
+                        @if (u.User.IsBreakGlass)
+                        {
+                            <span class="small muted">password (emergency)</span>
+                        }
+                        else if (u.Passkeys == 0)
+                        {
+                            <StatusBadge Status="Pending" Label="@(u.User.InviteExpiresAt > DateTimeOffset.UtcNow ? "invited" : "invitation expired")" />
+                        }
+                        else
+                        {
+                            @u.Passkeys
+                        }
+                    </td>
+                    <td class="small"><Time Value="u.User.LastSignInAt" /></td>
+                    <td class="actions">
+                        @if (!u.User.IsBreakGlass && u.User.Id != currentUserId)
+                        {
+                            <button class="btn small" disabled="@Busy" @onclick="() => Reinvite(u.User)">New invitation</button>
+                            @if (confirm == u.User.Id)
+                            {
+                                <button class="btn small danger" disabled="@Busy" @onclick="() => Remove(u.User)">Confirm</button>
+                            }
+                            else
+                            {
+                                <button class="btn small" @onclick="() => confirm = u.User.Id">Remove</button>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="hint">"New invitation" removes the user's passkeys and lets them register a new one: use it when a device is lost.</p>
+</div>
+
+@code {
+    private List<(PortalUser User, IList<string> Roles, int Passkeys)> users = [];
+    private FormModel form = new();
+    private string? inviteLink;
+    private string? confirm;
+    private string? currentUserId;
+
+    protected override async Task LoadAsync()
+    {
+        currentUserId ??= UserManager.GetUserId((await AuthState!).User);
+        var list = new List<(PortalUser, IList<string>, int)>();
+        foreach (var u in await UserManager.Users.OrderBy(u => u.UserName).ToListAsync())
+        {
+            list.Add((u, await UserManager.GetRolesAsync(u), (await UserManager.GetPasskeysAsync(u)).Count));
+        }
+
+        users = list;
+    }
+
+    private string Link(string token) => Nav.ToAbsoluteUri($"Account/Invite?token={Uri.EscapeDataString(token)}").ToString();
+
+    private Task InviteUser() => ActAsync(async () =>
+    {
+        var user = new PortalUser { UserName = form.UserName.Trim(), DisplayName = string.IsNullOrWhiteSpace(form.DisplayName) ? form.UserName.Trim() : form.DisplayName.Trim() };
+        var result = await UserManager.CreateAsync(user);
+        if (!result.Succeeded)
+        {
+            throw new CoreApiException(string.Join(" ", result.Errors.Select(e => e.Description)));
+        }
+
+        await UserManager.AddToRoleAsync(user, form.Role);
+        inviteLink = Link(await Invitations.IssueAsync(user));
+        await Core.SecurityEventAsync(new SecurityEventRequest("user-invited", CurrentName, null, $"{user.UserName} ({form.Role})"));
+        form = new();
+    }, "User created.");
+
+    private Task Reinvite(PortalUser user) => ActAsync(async () =>
+    {
+        foreach (var p in await UserManager.GetPasskeysAsync(user))
+        {
+            await UserManager.RemovePasskeyAsync(user, p.CredentialId);
+        }
+
+        await UserManager.UpdateSecurityStampAsync(user);
+        inviteLink = Link(await Invitations.IssueAsync(user));
+        await Core.SecurityEventAsync(new SecurityEventRequest("user-reinvited", CurrentName, null, user.UserName));
+    }, $"New invitation for {user.UserName}: their old passkeys were removed.");
+
+    private async Task Remove(PortalUser user)
+    {
+        await ActAsync(async () =>
+        {
+            await UserManager.DeleteAsync(user);
+            await Core.SecurityEventAsync(new SecurityEventRequest("user-removed", CurrentName, null, user.UserName));
+        }, $"{user.UserName} removed.");
+        confirm = null;
+    }
+
+    private string CurrentName => users.FirstOrDefault(u => u.User.Id == currentUserId).User?.UserName ?? "admin";
+
+    private sealed class FormModel
+    {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.RegularExpression("^[A-Za-z0-9._@-]{2,64}$", ErrorMessage = "2-64 letters, digits, dot, dash, underscore or @.")]
+        public string UserName { get; set; } = "";
+        public string? DisplayName { get; set; }
+        public string Role { get; set; } = Roles.Admin;
+    }
+}

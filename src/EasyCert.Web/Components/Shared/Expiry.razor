@@ -1,0 +1,17 @@
+@if (NotAfter is { } na)
+{
+    var days = (na - DateTimeOffset.UtcNow).TotalDays;
+    <span title="@na.ToString("yyyy-MM-dd HH:mm 'UTC'")">
+        @na.ToString("yyyy-MM-dd")
+        <span class="small @(days < 0 ? "badge bad" : days < 14 ? "badge warn" : "muted")">
+            @(days < 0 ? "expired" : days < 1 ? "today" : $"{(int)days} days")
+        </span>
+    </span>
+}
+else
+{
+    <span class="muted">—</span>
+}
+@code {
+    [Parameter] public DateTimeOffset? NotAfter { get; set; }
+}

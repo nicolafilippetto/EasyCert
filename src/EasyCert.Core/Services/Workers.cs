@@ -84,7 +84,7 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, IOptionsMonitor<Cor
         foreach (var cert in certs)
         {
             var left = cert.CurrentVersion!.NotAfter - now;
-            var threshold = opts.ExpiryWarningDays.Where(d => left.TotalDays <= d).DefaultIfEmpty(-1).Min();
+            var threshold = opts.EffectiveExpiryWarningDays.Where(d => left.TotalDays <= d).DefaultIfEmpty(-1).Min();
             if (threshold < 0)
             {
                 continue;

@@ -1,0 +1,204 @@
+@page "/certificates/{Id:guid}"
+@inject NavigationManager Nav
+
+<PageTitle>@(detail?.Certificate.Name ?? "Certificate") · EasyCert</PageTitle>
+
+<p class="small"><a href="certificates">← Certificates</a></p>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (detail is { Certificate: var c })
+{
+    <div class="page-head">
+        <div>
+            <h1>@c.Name <StatusBadge Status="@c.Status" /></h1>
+            <p>@string.Join(" · ", c.DnsNames)</p>
+        </div>
+        @if (IsAdmin)
+        {
+            <div class="btn-row">
+                <button class="btn primary" disabled="@(Busy || !c.Enabled)" @onclick="Renew">↻ Renew now</button>
+                @if (c.Enabled)
+                {
+                    <button class="btn" disabled="@Busy" @onclick="() => SetEnabled(false)">Disable</button>
+                }
+                else
+                {
+                    <button class="btn" disabled="@Busy" @onclick="() => SetEnabled(true)">Enable</button>
+                }
+                <button class="btn danger" disabled="@Busy" @onclick="() => confirmDelete = true">Delete</button>
+            </div>
+        }
+    </div>
+
+    @if (confirmDelete)
+    {
+        <div class="alert error">
+            Delete <strong>@c.Name</strong>? Servers keep the files already installed but will not receive renewals.
+            <div class="btn-row" style="margin-top:.5rem">
+                <button class="btn danger small" @onclick="Delete">Yes, delete</button>
+                <button class="btn small" @onclick="() => confirmDelete = false">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (c.LastError is not null)
+    {
+        <div class="alert error"><strong>Last attempt failed</strong> (<Time Value="c.LastAttemptAt" />): @c.LastError</div>
+    }
+
+    <div class="grid kpis">
+        <div class="kpi"><div class="label">Expires</div><div class="value" style="font-size:1.1rem"><Expiry NotAfter="c.NotAfter" /></div></div>
+        <div class="kpi"><div class="label">Certificate authority</div><div class="value" style="font-size:1.1rem">@c.CaAccountName</div></div>
+        <div class="kpi"><div class="label">Key</div><div class="value" style="font-size:1.1rem">@c.KeyAlgorithm</div></div>
+        <div class="kpi"><div class="label">Renewal</div><div class="value" style="font-size:1.1rem">@(c.RenewBeforeDays == 0 ? "automatic" : $"{c.RenewBeforeDays} days before")</div><div class="sub">next check <Time Value="c.NextAttemptAt" Empty="—" /></div></div>
+    </div>
+
+    <div class="card">
+        <div class="page-head" style="margin-bottom:.5rem">
+            <h3>Installed on</h3>
+        </div>
+        @if (detail.Deployments.Count == 0)
+        {
+            <p class="empty">Not assigned to any server yet.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead><tr><th>Server</th><th>Action</th><th>Status</th><th>Last report</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var dep in detail.Deployments)
+                    {
+                        <tr>
+                            <td><a href="agents#@dep.AgentId">@dep.AgentName</a></td>
+                            <td><span class="chip">@dep.Action</span></td>
+                            <td>
+                                @if (dep.LastSuccess == false)
+                                {
+                                    <StatusBadge Status="Failed" />
+                                }
+                                else if (dep.UpToDate)
+                                {
+                                    <StatusBadge Status="Installed" Label="Up to date" />
+                                }
+                                else
+                                {
+                                    <StatusBadge Status="Waiting" Label="Waiting for agent" />
+                                }
+                                @if (dep.LastMessage is not null)
+                                {
+                                    <div class="small muted">@dep.LastMessage</div>
+                                }
+                            </td>
+                            <td class="small"><Time Value="dep.LastResultAt" /></td>
+                            <td class="actions">
+                                @if (IsAdmin)
+                                {
+                                    <button class="btn small" disabled="@Busy" @onclick="() => RemoveDeployment(dep.Id)">Remove</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        @if (IsAdmin)
+        {
+            <h4 style="margin-top:1.25rem">Install on a server</h4>
+            @if (Candidates.Count == 0)
+            {
+                <p class="small muted">No other server action is available. Actions are defined in each agent's local <code>agentsettings.json</code>, and the certificate name must be allowed there.</p>
+            }
+            else
+            {
+                <div class="btn-row">
+                    <select @bind="selection" style="min-width:320px">
+                        <option value="">Choose server and action…</option>
+                        @foreach (var (agent, action) in Candidates)
+                        {
+                            <option value="@($"{agent.Id}|{action.Name}")">@agent.Name — @action.Name (@action.Type)</option>
+                        }
+                    </select>
+                    <button class="btn primary" disabled="@(Busy || string.IsNullOrEmpty(selection))" @onclick="AddDeployment">Assign</button>
+                </div>
+                <p class="hint">The server decides what the action does: EasyCert can only ask it to run an action that its local configuration defines.</p>
+            }
+        }
+    </div>
+
+    <div class="card">
+        <h3>Issued versions</h3>
+        @if (detail.Versions.Count == 0)
+        {
+            <p class="empty">Not issued yet.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead><tr><th>Issued</th><th>Valid until</th><th>Issuer</th><th>Thumbprint (SHA-1)</th></tr></thead>
+                <tbody>
+                    @foreach (var v in detail.Versions)
+                    {
+                        <tr>
+                            <td class="small">@v.NotBefore.ToString("yyyy-MM-dd HH:mm")</td>
+                            <td class="small">@v.NotAfter.ToString("yyyy-MM-dd HH:mm")@if (v.Thumbprint == c.Thumbprint) { <span class="badge ok" style="margin-left:.4rem">current</span> }</td>
+                            <td class="small">@v.Issuer</td>
+                            <td><code class="small">@v.Thumbprint</code></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+}
+else if (Error is null)
+{
+    <p class="muted">Loading…</p>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private CertificateDetailDto? detail;
+    private List<AgentDto> agents = [];
+    private bool confirmDelete;
+    private string? selection;
+
+    private List<(AgentDto Agent, AgentActionInfo Action)> Candidates => agents
+        .Where(a => a.State == "Approved")
+        .SelectMany(a => a.Actions.Select(x => (a, x)))
+        .Where(p => detail is null || !detail.Deployments.Any(d => d.AgentId == p.a.Id && d.Action == p.x.Name))
+        .ToList();
+
+    protected override async Task LoadAsync()
+    {
+        detail = await Core.CertificateAsync(Id);
+        if (IsAdmin)
+        {
+            agents = await Core.AgentsAsync();
+        }
+    }
+
+    private Task Renew() => ActAsync(() => Core.RenewCertificateAsync(Id), "Renewal requested: it runs in the background, refresh in a minute.");
+
+    private Task SetEnabled(bool enabled) => ActAsync(() => Core.UpdateCertificateAsync(Id, new UpdateCertificateRequest(enabled, null)), enabled ? "Enabled." : "Disabled.");
+
+    private async Task Delete()
+    {
+        if (await ActAsync(() => Core.DeleteCertificateAsync(Id)))
+        {
+            Nav.NavigateTo("certificates");
+        }
+    }
+
+    private async Task AddDeployment()
+    {
+        if (selection?.Split('|', 2) is [var agentId, var action] && Guid.TryParse(agentId, out var agent))
+        {
+            await ActAsync(() => Core.CreateDeploymentAsync(new CreateDeploymentRequest(agent, Id, action)), "Assigned: the server installs it at its next check-in.");
+            selection = null;
+        }
+    }
+
+    private Task RemoveDeployment(Guid id) => ActAsync(() => Core.DeleteDeploymentAsync(id), "Removed.");
+}

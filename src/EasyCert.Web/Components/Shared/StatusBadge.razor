@@ -1,0 +1,16 @@
+<span class="badge @Css">@Text</span>
+@code {
+    [Parameter, EditorRequired] public string Status { get; set; } = "";
+    [Parameter] public string? Label { get; set; }
+
+    private string Text => Label ?? Status;
+
+    private string Css => Status switch
+    {
+        "Valid" or "Ok" or "Approved" or "Online" or "Installed" => "ok",
+        "Pending" or "Unchecked" or "Waiting" => "info",
+        "Expiring" or "Missing" or "WrongTarget" or "Offline" => "warn",
+        "Error" or "Expired" or "Failed" or "Disabled" => "bad",
+        _ => "",
+    };
+}

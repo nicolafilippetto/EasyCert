@@ -1,0 +1,168 @@
+@page "/certificates"
+
+<PageTitle>Certificates · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Certificates</h1>
+        <p>Each certificate is issued over DNS-01 and renewed automatically, then pushed to the servers it is assigned to.</p>
+    </div>
+    @if (IsAdmin)
+    {
+        <button class="btn primary" @onclick="() => showForm = !showForm">+ New certificate</button>
+    }
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (showForm && meta is not null)
+{
+    <div class="card">
+        <h3>New certificate</h3>
+        @if (accounts.Count == 0)
+        {
+            <p>First <a href="ca-accounts">add a certificate authority</a>.</p>
+        }
+        else if (domains.Count == 0)
+        {
+            <p>First <a href="domains">add a domain</a> and delegate its _acme-challenge record.</p>
+        }
+        else
+        {
+            <EditForm Model="form" OnValidSubmit="Create">
+                <DataAnnotationsValidator />
+                <div class="grid two">
+                    <div class="field">
+                        <label>Name</label>
+                        <InputText @bind-Value="form.Name" placeholder="e.g. intranet" />
+                        <div class="hint">Agents refer to this name in their local configuration.</div>
+                        <ValidationMessage For="() => form.Name" />
+                    </div>
+                    <div class="field">
+                        <label>DNS names (one per line)</label>
+                        <InputTextArea @bind-Value="form.Names" rows="3" placeholder="www.example.com&#10;*.example.com" />
+                        <div class="hint">Each name (and *.name) must be added on the Domains page first.</div>
+                        <ValidationMessage For="() => form.Names" />
+                    </div>
+                    <div class="field">
+                        <label>Certificate authority</label>
+                        <InputSelect @bind-Value="form.CaAccountId">
+                            @foreach (var a in accounts)
+                            {
+                                <option value="@a.Id">@a.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="field">
+                        <label>Key algorithm</label>
+                        <InputSelect @bind-Value="form.KeyAlgorithm">
+                            @foreach (var k in meta.KeyAlgorithms)
+                            {
+                                <option value="@k.Id">@k.DisplayName@(k.IsDefault ? " (default)" : "")</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="field">
+                        <label>Renew when fewer than (days) remain</label>
+                        <InputNumber @bind-Value="form.RenewBeforeDays" />
+                        <div class="hint">0 = automatic: renew when a third of the lifetime remains.</div>
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button class="btn primary" type="submit" disabled="@Busy">@(Busy ? "Requesting…" : "Create and issue")</button>
+                    <button class="btn" type="button" @onclick="() => showForm = false">Cancel</button>
+                </div>
+            </EditForm>
+        }
+    </div>
+}
+
+<div class="card">
+    @if (certificates is null)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (certificates.Count == 0)
+    {
+        <p class="empty">No certificates yet.</p>
+    }
+    else
+    {
+        <div class="field" style="max-width:320px"><input placeholder="Filter…" @bind="filter" @bind:event="oninput" /></div>
+        <table class="table">
+            <thead><tr><th>Name</th><th>Status</th><th>Expires</th><th>CA</th><th>Key</th><th>Servers</th><th>Next attempt</th></tr></thead>
+            <tbody>
+                @foreach (var c in Filtered)
+                {
+                    <tr>
+                        <td><a href="certificates/@c.Id"><strong>@c.Name</strong></a><div class="small muted">@string.Join(", ", c.DnsNames)</div></td>
+                        <td><StatusBadge Status="@c.Status" />@if (c.LastError is not null) { <div class="small muted" title="@c.LastError">last attempt failed</div> }</td>
+                        <td><Expiry NotAfter="c.NotAfter" /></td>
+                        <td>@c.CaAccountName</td>
+                        <td><span class="chip">@c.KeyAlgorithm</span></td>
+                        <td>@c.DeploymentCount</td>
+                        <td class="small"><Time Value="c.NextAttemptAt" Empty="—" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<CertificateDto>? certificates;
+    private List<CaAccountDto> accounts = [];
+    private List<DomainDto> domains = [];
+    private MetaInfo? meta;
+    private bool showForm;
+    private string filter = "";
+    private FormModel form = new();
+
+    private IEnumerable<CertificateDto> Filtered => string.IsNullOrWhiteSpace(filter)
+        ? certificates ?? []
+        : (certificates ?? []).Where(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || c.DnsNames.Any(n => n.Contains(filter, StringComparison.OrdinalIgnoreCase)));
+
+    protected override async Task LoadAsync()
+    {
+        certificates = await Core.CertificatesAsync();
+        if (IsAdmin)
+        {
+            meta ??= await Core.MetaAsync();
+            accounts = await Core.CaAccountsAsync();
+            domains = await Core.DomainsAsync();
+            if (form.CaAccountId == Guid.Empty && accounts.Count > 0)
+            {
+                form.CaAccountId = accounts[0].Id;
+            }
+
+            form.KeyAlgorithm ??= meta.KeyAlgorithms.FirstOrDefault(k => k.IsDefault)?.Id;
+        }
+    }
+
+    private async Task Create()
+    {
+        var names = form.Names.Split(['\n', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        CertificateDto? created = null;
+        if (await ActAsync(async () => created = await Core.CreateCertificateAsync(new CreateCertificateRequest(form.Name.Trim(), names, form.CaAccountId, form.KeyAlgorithm, form.RenewBeforeDays)),
+            "Certificate created: the first issuance has started."))
+        {
+            showForm = false;
+            form = new() { CaAccountId = form.CaAccountId, KeyAlgorithm = form.KeyAlgorithm };
+        }
+    }
+
+    private sealed class FormModel
+    {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.RegularExpression("^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$", ErrorMessage = "Letters, digits, dot, dash and underscore only.")]
+        public string Name { get; set; } = "";
+
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Names { get; set; } = "";
+
+        public Guid CaAccountId { get; set; }
+
+        public string? KeyAlgorithm { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Range(0, 365)]
+        public int RenewBeforeDays { get; set; }
+    }
+}

@@ -1,0 +1,80 @@
+@page "/Account/Invite"
+@inject SignInManager<PortalUser> SignInManager
+@inject UserManager<PortalUser> UserManager
+@inject Invitations Invitations
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<Invite> Logger
+
+<PageTitle>Create your passkey · EasyCert</PageTitle>
+
+@if (user is null)
+{
+    <h1>Invitation not valid</h1>
+    <p class="muted">This invitation link is invalid, expired or has already been used. Ask an administrator for a new one.</p>
+}
+else
+{
+    <h1>Welcome, @user.DisplayName</h1>
+    <p class="lead">EasyCert uses passkeys only: no passwords. Create a passkey for <strong>@user.UserName</strong> with Windows Hello, Touch ID, your phone or a security key.</p>
+    <ErrorAlert Message="@error" />
+    <form method="post" @formname="invite" @onsubmit="Register">
+        <AntiforgeryToken />
+        <input type="hidden" name="Token" value="@Token" />
+        <PasskeySubmit ForInvite="true" Invite="@Token" Name="Input" class="btn primary block">🔑 Create my passkey</PasskeySubmit>
+    </form>
+}
+
+@code {
+    private PortalUser? user;
+    private string? error;
+
+    [SupplyParameterFromQuery(Name = "token")] private string? QueryToken { get; set; }
+    [SupplyParameterFromForm(FormName = "invite")] private string? Token { get; set; }
+    [SupplyParameterFromForm(FormName = "invite")] private PasskeyInputModel Input { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new();
+        Token ??= QueryToken;
+        user = await Invitations.FindAsync(Token);
+    }
+
+    private async Task Register()
+    {
+        if (user is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(Input.Error) || string.IsNullOrEmpty(Input.CredentialJson))
+        {
+            error = Input.Error ?? "The browser did not provide a passkey.";
+            return;
+        }
+
+        var attestation = await SignInManager.PerformPasskeyAttestationAsync(Input.CredentialJson);
+        if (!attestation.Succeeded)
+        {
+            error = $"Could not create the passkey: {attestation.Failure.Message}";
+            return;
+        }
+
+        if (PasskeyAuthenticators.TryGetDefaultDisplayName(attestation.Passkey, out var name))
+        {
+            attestation.Passkey.Name = name;
+        }
+
+        var result = await UserManager.AddOrUpdatePasskeyAsync(user, attestation.Passkey);
+        if (!result.Succeeded)
+        {
+            error = "The passkey could not be saved.";
+            return;
+        }
+
+        await Invitations.CompleteAsync(user);
+        await UserManager.UpdateSecurityStampAsync(user);
+        await SignInManager.SignInWithClaimsAsync(user, isPersistent: false, [new System.Security.Claims.Claim("amr", "pop")]);
+        Logger.LogInformation("{User} registered a passkey from an invitation", user.UserName);
+        RedirectManager.RedirectTo("");
+    }
+}
