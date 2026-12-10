@@ -39,7 +39,9 @@ acme.example.com.   NS  acme.example.com.
 acme.example.com.   A   203.0.113.10        ; ACMEDNS_PUBLIC_IP
 ```
 
-Then open UDP and TCP port 53 from the Internet to the host. Check from outside:
+Then open UDP and TCP port 53 from the Internet to the host. On hosts running systemd-resolved (Ubuntu, for
+example) set `DNS_BIND` in `.env` to the IP of that interface, because 127.0.0.53:53 is already in use.
+Check from outside:
 
 ```bash
 dig +short NS acme.example.com
@@ -164,6 +166,7 @@ signed agent (release images do).
 |---|---|
 | Domain stays *CNAME not found* | `dig CNAME _acme-challenge.<name>`: the record must point to the target shown, with no extra zone suffix. |
 | Validation fails | From outside: `dig TXT _acme-challenge.<name>` must reach acme-dns (port 53 open, NS delegation correct). |
+| acme-dns does not start: *address already in use* on port 53 | systemd-resolved (Ubuntu and others) holds 127.0.0.53:53. Set `DNS_BIND` in `.env` to the IP of the interface that receives DNS traffic, then `docker compose up -d`. |
 | Agent cannot be installed | Code copied whole and not expired or used; port 8443 reachable from the server; the server's clock is correct. |
 | Certificate shown as *To configure on the server* | Choose where it goes on the server: Start menu → EasyCert Agent, or `sudo easycert-agent setup`. |
 | Portal answers 403 | The client network is not in `AllowedNetworks`; behind a proxy, set `TrustedProxies`. |

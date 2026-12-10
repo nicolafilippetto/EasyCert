@@ -390,6 +390,14 @@ public class AgentTests
     }
 
     [Fact]
+    public void Embedded_update_keys_are_valid_p384_keys()
+    {
+        var keys = Updater.LoadTrustedKeys();
+        Assert.NotEmpty(keys);
+        Assert.All(keys, k => Assert.Equal(384, k.KeySize));
+    }
+
+    [Fact]
     public void Update_manifest_signature_is_enforced()
     {
         using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP384);
