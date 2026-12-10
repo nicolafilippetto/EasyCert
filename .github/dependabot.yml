@@ -1,5 +1,10 @@
-# Keeps every dependency current: NuGet packages, GitHub Actions (pinned by commit), base images,
-# the Go test helper and the browser test. Minor and patch updates are grouped to limit noise.
+# Dependabot opens a pull request for each update; CI runs on it, and merging it is the only step left.
+# Covered: NuGet packages, the .NET SDK (global.json, which also sets the runtime bundled in the agent),
+# GitHub Actions (pinned by commit), base images (pinned by digest, so a rebuilt image is an update too),
+# the Go test helper and the browser test.
+# Not covered here, checked weekly by .github/workflows/pinned-versions.yml instead: the versions set
+# with ARG in the Dockerfiles (acme-dns, chisel). acme-dns's own Go modules are upgraded at every build.
+# Security alerts ("Dependabot alerts" and "security updates") are enabled in the repository settings.
 version: 2
 updates:
   - package-ecosystem: nuget
@@ -10,6 +15,11 @@ updates:
     groups:
       dotnet:
         update-types: [minor, patch]
+
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule:
+      interval: weekly
 
   - package-ecosystem: github-actions
     directory: /
@@ -23,7 +33,8 @@ updates:
     directories:
       - /deploy/docker
     schedule:
-      interval: weekly
+      # Daily: a rebuilt .NET, Go or distroless image usually carries security fixes.
+      interval: daily
     groups:
       images:
         update-types: [minor, patch, digest]

@@ -58,9 +58,25 @@ TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
 - gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
 - dependency review on pull requests (public repository).
 
-`codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories. Dependabot
-(`.github/dependabot.yml`) keeps NuGet packages, actions, base images, Go and npm dependencies current.
-CI also runs weekly, so vulnerabilities published after the last change still fail a build.
+`codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories.
+
+## Keeping dependencies current
+
+| What | How you hear about it |
+|---|---|
+| NuGet packages, .NET SDK (`global.json`), GitHub Actions, Go and npm test tools | Dependabot pull request (`.github/dependabot.yml`), weekly or monthly |
+| Base images (.NET, Go, distroless), pinned by digest | Dependabot pull request, daily: a rebuilt image is an update too |
+| Known vulnerabilities in any dependency | Dependabot alert, and a security-update pull request |
+| acme-dns and chisel versions (`ARG` in the Dockerfiles) | Issue opened by `.github/workflows/pinned-versions.yml`, weekly |
+| acme-dns's Go modules, Ubuntu packages of the images | Upgraded at every image build; CI runs weekly and fails on a fixable vulnerability |
+
+The SDK in `global.json` also decides the .NET runtime bundled in the self-contained agent, so its
+Dependabot pull requests are how the agent gets runtime security fixes: merge them, then tag a release.
+
+To receive all of this, in the repository settings enable **Dependency graph**, **Dependabot alerts** and
+**Dependabot security updates** (Settings → Code security), and *watch* the repository (at least
+*Issues*, *Pull requests* and *Security alerts*). GitHub notifies about failed scheduled workflows the user
+who last changed their schedule.
 
 ### Container base images
 
@@ -70,7 +86,8 @@ runtime from it, but cut the Ubuntu 26.04 root filesystem themselves with
 The packages come from the Ubuntu archive at build time, so an Ubuntu security fix reaches the next
 build the day it is published, without waiting for the base image to be rebuilt. Rebuild (or tag a
 release) to pick them up. `CHISEL_VERSION` and `CHISEL_RELEASES_COMMIT` (slice definitions and the
-archive signing keys) are pinned in the Dockerfiles; update them by hand from time to time.
+archive signing keys) are pinned in the Dockerfiles; the weekly *Pinned versions* workflow says when to
+update them.
 
 acme-dns is a static Go binary on distroless `static`: no libc, no shell.
 

@@ -2,7 +2,7 @@
 # EasyCert portal: dashboard, passkey sign-in, IP filter, break-glass account.
 # Build from the repository root:  docker build -f deploy/docker/Dockerfile.web .
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS build
 ARG TARGETARCH
 ARG VERSION=0.0.0-dev
 WORKDIR /src
@@ -12,13 +12,13 @@ RUN dotnet publish src/EasyCert.Web -c Release -a "$TARGETARCH" --no-self-contai
  && mkdir -p /volumes/data
 
 # .NET and ASP.NET Core runtimes for the target platform, from Microsoft's image.
-FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled AS dotnet
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled@sha256:c0ae9f8e4c8d69cee1d66dbed6b0fcc9fbbe460ac20315ea4abd1fc11fc8adf6 AS dotnet
 
 # Minimal Ubuntu 26.04 root filesystem cut with Canonical's chisel: the same slices as Microsoft's
 # "chiseled" image (no shell, no package manager), but taken from the Ubuntu archive when the image
 # is built, so it carries every Ubuntu security update published so far without waiting for the
 # base image to be rebuilt. chisel checks the archive signatures with the keys of the pinned release.
-FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS rootfs
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:ca6998586c00a2d9337f4ba25f3548ca39a5973b3f15e3d8353ed46fbb330fa2 AS rootfs
 ARG TARGETARCH
 ARG CHISEL_VERSION=v1.5.1
 ARG CHISEL_RELEASES_COMMIT=2e07b7ce5cf1dbbb69416d4582763044575e5511

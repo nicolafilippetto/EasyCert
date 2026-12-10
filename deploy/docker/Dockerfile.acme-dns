@@ -2,7 +2,7 @@
 # acme-dns (https://github.com/joohoi/acme-dns) built from a pinned source tag into a minimal,
 # non-root image. It answers the DNS-01 challenges: the only service exposed to the Internet (port 53).
 
-FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie@sha256:ca6998586c00a2d9337f4ba25f3548ca39a5973b3f15e3d8353ed46fbb330fa2 AS build
 ARG TARGETOS TARGETARCH
 ARG ACME_DNS_VERSION=v2.0.2
 # Commit of the tag above: the build fails if the tag is ever moved.
@@ -20,7 +20,7 @@ RUN git clone --depth 1 --branch "$ACME_DNS_VERSION" https://github.com/joohoi/a
  && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/acme-dns . \
  && mkdir -p /out/var/lib/acme-dns
 
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/acme-dns /usr/local/bin/acme-dns
 COPY --from=build --chown=65532:65532 /out/var/lib/acme-dns /var/lib/acme-dns
 USER 65532:65532

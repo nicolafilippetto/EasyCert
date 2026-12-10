@@ -82,7 +82,7 @@ the Docker volumes in your backups protected like a key vault.
 
 ## Supply chain
 
-- Dependencies: Dependabot for NuGet, GitHub Actions (pinned by commit), base images, Go and npm.
+- Dependencies: Dependabot for NuGet, the .NET SDK, GitHub Actions (pinned by commit), base images (pinned by digest), Go and npm; a weekly workflow for the versions pinned in the Dockerfiles. See [development](development.md#keeping-dependencies-current).
 - CI: build with warnings as errors and analyzers, unit tests, Pebble integration tests, end-to-end test,
   `dotnet list package --vulnerable`, Trivy (dependencies, Dockerfiles, secrets, images), gitleaks,
   CodeQL and dependency review (public repository).
