@@ -95,7 +95,7 @@ installation on the same host.
 | NuGet packages, .NET SDK (`global.json`), GitHub Actions, Go and npm test tools | Dependabot pull request (`.github/dependabot.yml`), weekly or monthly |
 | Base images (.NET, Go, distroless), pinned by digest | Dependabot pull request, daily: a rebuilt image is an update too |
 | Known vulnerabilities in any dependency | Dependabot alert, and a security-update pull request |
-| acme-dns and chisel versions (`ARG` in the Dockerfiles) | Issue opened by `.github/workflows/pinned-versions.yml`, weekly |
+| acme-dns and chisel versions (`ARG` in the Dockerfiles), gitleaks version of the CI | Issue opened by `.github/workflows/pinned-versions.yml`, weekly |
 | acme-dns's Go modules, Ubuntu packages of the images | Upgraded at every image build; CI runs weekly and fails on a fixable vulnerability |
 
 The SDK in `global.json` also decides the .NET runtime bundled in the self-contained agent, so its
