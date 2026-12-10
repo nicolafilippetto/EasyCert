@@ -69,7 +69,12 @@
                 {
                     <tr>
                         <td><strong>@a.Name</strong>@if (a.UsesEab) { <span class="chip">EAB</span> }<div class="small muted">@a.Email</div></td>
-                        <td class="small"><code>@a.DirectoryUrl</code></td>
+                        <td class="small"><code>@a.DirectoryUrl</code>
+                            @if (a.AccountUrl is not null)
+                            {
+                                <div class="muted">Account (for CAA <code>accounturi</code>): <code>@a.AccountUrl</code></div>
+                            }
+                        </td>
                         <td><span class="chip">@a.KeyAlgorithm</span></td>
                         <td>@a.CertificateCount</td>
                         <td class="actions">

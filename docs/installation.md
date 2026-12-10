@@ -69,6 +69,18 @@ To use the released images instead of building, set in `.env`:
 3. **Certificates → New**: name, DNS names, CA and key algorithm. The first issuance starts immediately.
 4. Assign it to servers from the certificate page (see [agent.md](agent.md)).
 
+### Recommended: lock issuance to your ACME account (CAA)
+
+With the `_acme-challenge` CNAME, whoever controls acme-dns can pass DNS-01 validation for your names. A
+CAA record with `accounturi` (RFC 8657) makes the CA refuse any account but yours, so even a compromised
+acme-dns, or a stolen delegation, cannot get a certificate issued. Add it at the apex of each domain,
+with the account URL shown on **Certificate authorities** (Let's Encrypt and most public CAs honour it):
+
+```
+example.com.  CAA 0 issue "letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456789"
+example.com.  CAA 0 issuewild "letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456789"
+```
+
 ### A trusted certificate for the portal
 
 Create a certificate named **`portal`** for `EASYCERT_HOSTNAME`. The portal picks it up within an hour (or on

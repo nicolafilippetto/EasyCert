@@ -16,6 +16,11 @@
 | Internal network, 8443 | agent API | Mutual TLS. Only enrollment (single-use tokens, rate limited) and the CA certificate are reachable without a client certificate. |
 | Docker network only, 8080 | admin API | Bearer token generated at first start (shared with the portal through a volume). |
 
+A compromised acme-dns cannot reach the portal or the agents, nor read the core's data, but it controls the
+answers to DNS-01 challenges for the delegated names: someone could then validate those names with *another*
+ACME account. CAA records with `accounturi` (see [installation](installation.md#recommended-lock-issuance-to-your-acme-account-caa))
+close that path: the CA then issues only to your EasyCert account.
+
 ## The agent cannot be ordered to run anything
 
 The agent's actions, commands and writable folders exist only in its local configuration, which only
