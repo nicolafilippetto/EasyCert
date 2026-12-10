@@ -14,8 +14,8 @@ internal sealed class ManageForm : Form
     private readonly InstallerRegistry _registry = InstallerRegistry.CreateDefault(new CommandRunner(NullLogger<CommandRunner>.Instance));
     private readonly Label _status = Ui.Text("", 900);
     private readonly ListView _certificates = NewList(("Certificate", 220), ("Expires", 90), ("Status", 260));
-    private readonly ListView _targets = NewList(("Installed to", 420));
-    private readonly Label _targetsTitle = Ui.Text("Select a certificate.");
+    private readonly ListView _targets = NewList(("Installed to", 360));
+    private readonly Label _targetsTitle = new() { Text = "Select a certificate.", AutoSize = false, Height = 40, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
     private readonly Button _add;
     private readonly Button _edit;
     private readonly Button _remove;
@@ -37,20 +37,21 @@ internal sealed class ManageForm : Form
 
         var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 6, 0) };
         left.Controls.Add(_certificates);
-        left.Controls.Add(Ui.Text("Certificates this server may receive (allowed in the portal):"));
-        left.Controls[1].Dock = DockStyle.Top;
+        left.Controls.Add(new Label { Text = "Certificates this server may receive (allowed in the portal):", AutoSize = false, Height = 40, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft });
 
         var targetButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
         targetButtons.Controls.AddRange([_add, _edit, _remove]);
         var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 0, 0) };
         right.Controls.Add(_targets);
         right.Controls.Add(targetButtons);
-        _targetsTitle.Dock = DockStyle.Top;
         right.Controls.Add(_targetsTitle);
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, SplitterDistance = 430 };
-        split.Panel1.Controls.Add(left);
-        split.Panel2.Controls.Add(right);
+        var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        split.Controls.Add(left, 0, 0);
+        split.Controls.Add(right, 1, 0);
 
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
         header.Controls.Add(Ui.Header($"{Ui.Title} – {Environment.MachineName}", Font));
@@ -101,7 +102,7 @@ internal sealed class ManageForm : Form
         _certificates.Items.Clear();
         foreach (var e in ConsoleSetup.Entries(config))
         {
-            var item = new ListViewItem([e.Name, e.Grant is null ? "" : e.Grant.NotAfter.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.CurrentCulture), ConsoleSetup.Status(e)])
+            var item = new ListViewItem([e.Name, e.Grant is null ? "" : e.Grant.NotAfter.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), ConsoleSetup.Status(e)])
             {
                 Tag = e.Name,
                 ForeColor = e.Grant is null ? SystemColors.GrayText
@@ -122,7 +123,7 @@ internal sealed class ManageForm : Form
 
     private static string StatusText(AgentOptions options, AgentStateData state)
     {
-        var contact = state.LastContactAt is { } at ? $"last contact {at.ToLocalTime():g}" : "not in contact yet";
+        var contact = state.LastContactAt is { } at ? $"last contact {at.ToLocalTime():yyyy-MM-dd HH:mm}" : "not in contact yet";
         var approval = state.ServerState switch
         {
             AgentState.Approved => "approved",

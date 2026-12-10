@@ -197,8 +197,7 @@ internal static partial class GuiApp
                 var folder = new TargetOptions
                 {
                     Type = TargetTypes.Folder, Directory = @"C:\certs\portal", Format = "Pfx", PasswordFile = @"C:\certs\portal\certificate.pass",
-                    PostCommand = new CommandOptions { Program = @"C:\Windows\System32
-et.exe", Arguments = ["stop", "Tomcat9"] },
+                    PostCommand = new CommandOptions { Program = @"C:\Windows\System32\net.exe", Arguments = ["stop", "Tomcat9"] },
                 };
 
                 Snap(new InstallForm(), outputDirectory, "1-install");

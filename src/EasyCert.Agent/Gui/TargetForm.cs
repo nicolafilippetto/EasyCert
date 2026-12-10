@@ -18,10 +18,10 @@ internal sealed class TargetForm : Form
     private readonly IReadOnlyCollection<string> _allowedPaths;
     private readonly TargetOptions _original;
 
-    private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _type = new() { DropDownStyle = ComboBoxStyle.DropDownList, MinimumSize = new Size(320, 0) };
     private readonly CheckedListBox _sites = new() { CheckOnClick = true, Height = 130, IntegralHeight = false };
     private readonly Label _sitesNote = Ui.Text("", 480);
-    private readonly ComboBox _store = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    private readonly ComboBox _store = new() { DropDownStyle = ComboBoxStyle.DropDownList, MinimumSize = new Size(200, 0) };
     private readonly TextBox _directory = new();
     private readonly ComboBox _format = new() { DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox _passwordFile = new();
