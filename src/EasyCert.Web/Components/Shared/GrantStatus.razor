@@ -1,0 +1,22 @@
+@* Status of a certificate granted to a server. *@
+@if (Grant.LastSuccess == false)
+{
+    <StatusBadge Status="Failed" />
+    <div class="small muted">@Grant.LastMessage</div>
+}
+else if (Grant.UpToDate)
+{
+    <StatusBadge Status="Installed" Label="Up to date" />
+}
+else if (!Grant.Configured)
+{
+    <StatusBadge Status="Waiting" Label="To configure on the server" />
+}
+else
+{
+    <StatusBadge Status="Waiting" Label="Waiting for the server" />
+}
+
+@code {
+    [Parameter, EditorRequired] public DeploymentDto Grant { get; set; } = default!;
+}

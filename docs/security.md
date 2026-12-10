@@ -23,20 +23,30 @@ close that path: the CA then issues only to your EasyCert account.
 
 ## The agent cannot be ordered to run anything
 
-The agent's actions, commands and writable folders exist only in its local configuration, which only
-administrators of that server can change. The server sends assignments of the form *(certificate, version,
-action name)*; the agent looks the action up locally, refuses unknown names and checks `AllowedNames`.
-Commands run without a shell, with fixed arguments and only two placeholders computed locally (thumbprint and
-directory). Every path is resolved and checked against `AllowedPaths`, symbolic links included.
+Where certificates go and which commands run exist only in the agent's local configuration, which only
+administrators of that server can change (on Linux the agent refuses a configuration writable by others).
+The server only sends grants of the form *(certificate name, version)*; the agent installs a certificate only
+where its own configuration says, and nowhere if the name is not configured. Commands run without a shell,
+with fixed arguments and only two placeholders computed locally (thumbprint and directory). Every destination
+writes only inside its own folder (and the folder of its password file), never through symbolic links, and
+inside `AllowedPaths` when that is set. The name the server reports for the configured destinations is
+informational only.
 
-What a compromised server *could* do: deliver a valid certificate for another name to an action that does not
-restrict `AllowedNames`, stop renewals, or offer an update, which agents refuse unless it is signed by the
-release key that never leaves the release pipeline. Use `AllowedNames` on sensitive actions.
+What a compromised server *could* do: deliver a valid certificate for other names under a configured
+certificate name, stop renewals, or offer an update, which agents refuse unless it is signed by the release
+key that never leaves the release pipeline. Use `AllowedNames` on sensitive destinations.
+
+The agent's installation needs no trust in the network either: the association code carries the CA
+fingerprint, the one-line Linux command pins the server's public key, and the script checks the SHA-256 of the
+package it downloads.
 
 ## Agent identity
 
-- Enrollment: single-use token (stored hashed), agent CA fingerprint pinned before anything is sent, manual
-  approval. Pending and disabled agents get nothing.
+- Association: single-use code (secret stored hashed), agent CA fingerprint (part of the code) checked before
+  anything is sent, manual approval. Pending and disabled agents get nothing.
+- The agent checks that the server certificate chains to the pinned agent CA and has the server
+  authentication usage, which that CA gives only to the EasyCert server (agents get client authentication
+  only). The host name is not checked, so the agent can be pointed at an IP address.
 - Each agent has its own ECDSA P-384 key generated locally (DPAPI-protected on Windows, `0600` on Linux) and a
   short-lived client certificate (90 days by default) renewed automatically over the authenticated channel.
 - Disabling or deleting an agent in the portal cuts it off at its next request.

@@ -55,40 +55,32 @@
 
     <div class="card">
         <div class="page-head" style="margin-bottom:.5rem">
-            <h3>Installed on</h3>
+            <h3>Servers</h3>
         </div>
         @if (detail.Deployments.Count == 0)
         {
-            <p class="empty">Not assigned to any server yet.</p>
+            <p class="empty">No server may receive this certificate yet.</p>
         }
         else
         {
             <table class="table">
-                <thead><tr><th>Server</th><th>Action</th><th>Status</th><th>Last report</th><th></th></tr></thead>
+                <thead><tr><th>Server</th><th>Installed on the server at</th><th>Status</th><th>Last report</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var dep in detail.Deployments)
                     {
                         <tr>
                             <td><a href="agents#@dep.AgentId">@dep.AgentName</a></td>
-                            <td><span class="chip">@dep.Action</span></td>
-                            <td>
-                                @if (dep.LastSuccess == false)
+                            <td class="small">
+                                @if (dep.Configured)
                                 {
-                                    <StatusBadge Status="Failed" />
-                                }
-                                else if (dep.UpToDate)
-                                {
-                                    <StatusBadge Status="Installed" Label="Up to date" />
+                                    @foreach (var t in dep.Targets) { <div>@t</div> }
                                 }
                                 else
                                 {
-                                    <StatusBadge Status="Waiting" Label="Waiting for agent" />
-                                }
-                                @if (dep.LastMessage is not null)
-                                {
-                                    <div class="small muted">@dep.LastMessage</div>
+                                    <span class="muted">not chosen yet on the server</span>
                                 }
                             </td>
+                            <td><GrantStatus Grant="dep" /></td>
                             <td class="small"><Time Value="dep.LastResultAt" /></td>
                             <td class="actions">
                                 @if (IsAdmin)
@@ -104,24 +96,24 @@
 
         @if (IsAdmin)
         {
-            <h4 style="margin-top:1.25rem">Install on a server</h4>
+            <h4 style="margin-top:1.25rem">Allow a server to receive it</h4>
             @if (Candidates.Count == 0)
             {
-                <p class="small muted">No other server action is available. Actions are defined in each agent's local <code>agentsettings.json</code>, and the certificate name must be allowed there.</p>
+                <p class="small muted">Every approved server can already receive it, or no server is approved yet (<a href="agents">Servers</a>).</p>
             }
             else
             {
                 <div class="btn-row">
                     <select @bind="selection" style="min-width:320px">
-                        <option value="">Choose server and action…</option>
-                        @foreach (var (agent, action) in Candidates)
+                        <option value="">Choose a server…</option>
+                        @foreach (var agent in Candidates)
                         {
-                            <option value="@($"{agent.Id}|{action.Name}")">@agent.Name — @action.Name (@action.Type)</option>
+                            <option value="@agent.Id">@agent.Name (@agent.Hostname)</option>
                         }
                     </select>
-                    <button class="btn primary" disabled="@(Busy || string.IsNullOrEmpty(selection))" @onclick="AddDeployment">Assign</button>
+                    <button class="btn primary" disabled="@(Busy || string.IsNullOrEmpty(selection))" @onclick="AddDeployment">Allow</button>
                 </div>
-                <p class="hint">The server decides what the action does: EasyCert can only ask it to run an action that its local configuration defines.</p>
+                <p class="hint">EasyCert only decides which servers may receive the certificate. Where it is installed (IIS sites, folders, formats, commands) is chosen on the server itself.</p>
             }
         }
     </div>
@@ -164,10 +156,8 @@ else if (Error is null)
     private bool confirmDelete;
     private string? selection;
 
-    private List<(AgentDto Agent, AgentActionInfo Action)> Candidates => agents
-        .Where(a => a.State == "Approved")
-        .SelectMany(a => a.Actions.Select(x => (a, x)))
-        .Where(p => detail is null || !detail.Deployments.Any(d => d.AgentId == p.a.Id && d.Action == p.x.Name))
+    private List<AgentDto> Candidates => agents
+        .Where(a => a.State == "Approved" && (detail is null || detail.Deployments.All(d => d.AgentId != a.Id)))
         .ToList();
 
     protected override async Task LoadAsync()
@@ -193,9 +183,9 @@ else if (Error is null)
 
     private async Task AddDeployment()
     {
-        if (selection?.Split('|', 2) is [var agentId, var action] && Guid.TryParse(agentId, out var agent))
+        if (Guid.TryParse(selection, out var agent))
         {
-            await ActAsync(() => Core.CreateDeploymentAsync(new CreateDeploymentRequest(agent, Id, action)), "Assigned: the server installs it at its next check-in.");
+            await ActAsync(() => Core.CreateDeploymentAsync(new CreateDeploymentRequest(agent, Id)), "Allowed: choose on the server where to install it.");
             selection = null;
         }
     }

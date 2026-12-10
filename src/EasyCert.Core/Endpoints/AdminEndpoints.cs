@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using EasyCert.Acme;
 using EasyCert.Contracts;
+using EasyCert.Core.Agents;
 using EasyCert.Core.Data;
 using EasyCert.Core.Security;
 using EasyCert.Core.Services;
@@ -510,20 +511,19 @@ public static class AdminEndpoints
                 return Bad("Unknown agent or certificate.");
             }
 
-            var action = req.Action?.Trim() ?? "";
-            if (!Mapping.Actions(agent).Any(a => a.Name == action))
+            if (agent.State == AgentState.Disabled)
             {
-                return Bad($"Agent {agent.Name} has no local action named \"{action}\". Actions are defined in the agent configuration file.");
+                return Bad($"{agent.Name} is disabled.");
             }
 
-            if (await db.Deployments.AnyAsync(d => d.AgentId == agent.Id && d.CertificateId == cert.Id && d.Action == action, ct))
+            if (await db.Deployments.AnyAsync(d => d.AgentId == agent.Id && d.CertificateId == cert.Id, ct))
             {
-                return Bad("This deployment already exists.");
+                return Bad($"{agent.Name} can already receive {cert.Name}.");
             }
 
-            var d = new Deployment { AgentId = agent.Id, CertificateId = cert.Id, Action = action };
+            var d = new Deployment { AgentId = agent.Id, CertificateId = cert.Id };
             db.Deployments.Add(d);
-            audit.Record(Actor(http), "deployment.created", $"{cert.Name} -> {agent.Name}", action);
+            audit.Record(Actor(http), "deployment.created", $"{cert.Name} -> {agent.Name}", "the server may receive the certificate");
             await db.SaveChangesAsync(ct);
             return Results.Ok(d.Id);
         });
@@ -537,7 +537,7 @@ public static class AdminEndpoints
             }
 
             db.Deployments.Remove(d);
-            audit.Record(Actor(http), "deployment.deleted", $"{d.Certificate?.Name} -> {d.Agent?.Name}", d.Action);
+            audit.Record(Actor(http), "deployment.deleted", $"{d.Certificate?.Name} -> {d.Agent?.Name}", "the server may no longer receive the certificate");
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -548,7 +548,8 @@ public static class AdminEndpoints
         api.MapGet("/agents", async (CoreDbContext db, IOptions<CoreOptions> options, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
-            var agents = await db.Agents.Include(a => a.Deployments).AsNoTracking().ToListAsync(ct);
+            var agents = await db.Agents.Include(a => a.Deployments).ThenInclude(d => d.Certificate).ThenInclude(c => c!.CurrentVersion)
+                .AsSplitQuery().AsNoTracking().ToListAsync(ct);
             return agents.OrderBy(a => a.State).ThenBy(a => a.Name).Select(a => a.ToDto(now, options.Value.AgentEndpoint.PollSeconds));
         });
 
@@ -599,7 +600,7 @@ public static class AdminEndpoints
 
         api.MapPost("/enrollment-tokens", async (CreateEnrollmentTokenRequest req, HttpContext http, CoreDbContext db, AgentCa ca, IOptions<CoreOptions> options, Audit audit, CancellationToken ct) =>
         {
-            var secret = "ect_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
+            var secret = AssociationCode.NewSecret();
             var token = new EnrollmentToken
             {
                 TokenHash = HashToken(secret),
@@ -610,8 +611,14 @@ public static class AdminEndpoints
             db.EnrollmentTokens.Add(token);
             audit.Record(token.CreatedBy, "enrollment-token.created", token.Description, $"expires {token.ExpiresAt:u}");
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new CreatedEnrollmentToken(token.ToDto(), secret, options.Value.AgentEndpoint.PublicUrl, ca.Fingerprint));
+            var serverUrl = options.Value.AgentEndpoint.PublicUrl.TrimEnd('/');
+            return Results.Ok(new CreatedEnrollmentToken(
+                token.ToDto(), AssociationCode.Create(secret, ca.Fingerprint), serverUrl, ca.Fingerprint, InstallScript.Command(serverUrl, secret, ca)));
         });
+
+        api.MapGet("/agent-packages", (AgentPackages packages) => packages.List());
+        api.MapGet("/agent-packages/{file}", (string file, AgentPackages packages) =>
+            packages.Find(file) is { } path ? Results.File(path, "application/octet-stream", file) : Results.NotFound());
 
         api.MapDelete("/enrollment-tokens/{id:guid}", async (Guid id, CoreDbContext db, CancellationToken ct) =>
         {

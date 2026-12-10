@@ -17,4 +17,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="EasyCert.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Agents/install-agent.sh" LogicalName="install-agent.sh" />
+  </ItemGroup>
 </Project>

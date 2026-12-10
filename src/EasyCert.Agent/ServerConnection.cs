@@ -8,7 +8,7 @@ namespace EasyCert.Agent;
 
 /// <summary>
 /// HTTPS client towards the core. The server certificate must chain to the agent CA whose SHA-256
-/// fingerprint is configured locally (pinning), and must match the server host name.
+/// fingerprint is configured locally (pinning) and carry the server authentication usage.
 /// </summary>
 public sealed class ServerConnection : IDisposable
 {
@@ -62,10 +62,34 @@ public sealed class ServerConnection : IDisposable
         if (Convert.ToHexStringLower(SHA256.HashData(ca.RawData)) != expected)
         {
             ca.Dispose();
-            throw new CryptographicException("The server's agent CA does not match Agent:CaFingerprint. Check the fingerprint shown in the portal.");
+            throw new CryptographicException("This is not the EasyCert server of the association code (its agent CA has a different fingerprint). Check the address and the code.");
         }
 
         return ca;
+    }
+
+    /// <summary>
+    /// "easycert.example.internal", "10.0.0.5:9443" or a full URL to the agent endpoint URL; a bare host
+    /// gets https and the default agent port. Returns null when the address is not usable.
+    /// </summary>
+    public static string? NormalizeServerUrl(string? address)
+    {
+        var a = (address ?? "").Trim().TrimEnd('/');
+        if (a.Length == 0 || a.Any(char.IsWhiteSpace))
+        {
+            return null;
+        }
+
+        if (!a.Contains("://", StringComparison.Ordinal))
+        {
+            var hasPort = a.StartsWith('[') ? a.Contains("]:", StringComparison.Ordinal) : a.Count(c => c == ':') == 1;
+            a = "https://" + (hasPort ? a : a.Contains(':', StringComparison.Ordinal) && !a.StartsWith('[') ? $"[{a}]:{AgentApi.DefaultPort}" : $"{a}:{AgentApi.DefaultPort}");
+        }
+
+        return Uri.TryCreate(a, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.AbsolutePath == "/"
+            && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.UserInfo)
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : null;
     }
 
     public static string NormalizeFingerprint(string fingerprint)
@@ -75,7 +99,7 @@ public sealed class ServerConnection : IDisposable
         f = f.Replace(":", "", StringComparison.Ordinal);
         if (f.Length != 64 || !f.All(Uri.IsHexDigit))
         {
-            throw new InvalidOperationException("Agent:CaFingerprint must be the sha256 fingerprint shown in the portal.");
+            throw new InvalidOperationException("Agent:CaFingerprint must be a sha256 fingerprint.");
         }
 
         return f;
@@ -83,7 +107,10 @@ public sealed class ServerConnection : IDisposable
 
     internal static bool ValidateServer(X509Certificate? cert, SslPolicyErrors errors, X509Certificate2 trustedCa)
     {
-        if (cert is null || (errors & (SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)) != 0)
+        // The host name is not checked: whoever installs the agent may type an IP address or another
+        // name. Trust comes from the pinned EasyCert agent CA alone, which issues the ServerAuth usage
+        // only to the EasyCert server itself (agents get ClientAuth only).
+        if (cert is null || (errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0)
         {
             return false;
         }

@@ -23,8 +23,8 @@
                     <li class="@Step(d.GettingStarted.CaAccount)"><a href="ca-accounts">Add a certificate authority account</a> (e.g. Let's Encrypt)</li>
                     <li class="@Step(d.GettingStarted.Domain)"><a href="domains">Add a domain</a> and create the CNAME record it shows, once per domain</li>
                     <li class="@Step(d.GettingStarted.Certificate)"><a href="certificates">Request a certificate</a></li>
-                    <li class="@Step(d.GettingStarted.Server)"><a href="agents">Enroll a server</a> with the agent and approve it</li>
-                    <li class="@Step(d.GettingStarted.Installation)"><a href="certificates">Install the certificate</a> on the server</li>
+                    <li class="@Step(d.GettingStarted.Server)"><a href="agents">Install the agent on a server</a> and approve it</li>
+                    <li class="@Step(d.GettingStarted.Installation)"><a href="agents">Allow the server to receive the certificate</a>, then choose on the server where it goes</li>
                     <li class="@Step(d.GettingStarted.EmailAlerts)"><a href="settings">Set up e-mail alerts</a></li>
                 </ol>
             </div>
@@ -41,7 +41,7 @@
 
     @if (d.AgentsPending > 0)
     {
-        <div class="alert warn"><a href="agents">@d.AgentsPending server(s)</a> enrolled and waiting for your approval.</div>
+        <div class="alert warn"><a href="agents">@d.AgentsPending server(s)</a> installed and waiting for your approval.</div>
     }
 
     <div class="grid three">

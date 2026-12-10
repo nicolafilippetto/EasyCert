@@ -110,8 +110,8 @@ public sealed class Agent
     public DateTimeOffset? LastSeenAt { get; set; }
     public string? LastSeenIp { get; set; }
 
-    /// <summary>JSON list of <see cref="Contracts.AgentActionInfo"/> reported by the agent.</summary>
-    public string ActionsJson { get; set; } = "[]";
+    /// <summary>JSON list of <see cref="Contracts.ConfiguredCertificate"/> reported by the agent: where it installs what.</summary>
+    public string ConfiguredJson { get; set; } = "[]";
     public bool OfflineAlertSent { get; set; }
     public List<Deployment> Deployments { get; set; } = [];
 }
@@ -130,7 +130,10 @@ public sealed class EnrollmentToken
     public string? CreatedBy { get; set; }
 }
 
-/// <summary>"Install certificate X on agent Y using the agent's local action Z".</summary>
+/// <summary>
+/// "Server Y may receive certificate X" (a grant). Where and how Y installs it is decided on the server,
+/// in the agent's local configuration; the agent reports the result here.
+/// </summary>
 public sealed class Deployment
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
@@ -138,7 +141,6 @@ public sealed class Deployment
     public Agent? Agent { get; set; }
     public Guid CertificateId { get; set; }
     public ManagedCertificate? Certificate { get; set; }
-    public string Action { get; set; } = "";
     public string? InstalledThumbprint { get; set; }
     public string? LastReportedThumbprint { get; set; }
     public bool? LastSuccess { get; set; }

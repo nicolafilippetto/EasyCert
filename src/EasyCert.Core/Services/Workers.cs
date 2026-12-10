@@ -128,7 +128,7 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, ILogger<AlertWorker
             await alerts.RaiseAsync(
                 $"deploy-failed:{d.Id}:{d.LastReportedThumbprint}",
                 $"Installation failed: {d.Certificate!.Name} on {d.Agent!.Name}",
-                $"The agent \"{d.Agent.Name}\" could not install \"{d.Certificate.Name}\" with action \"{d.Action}\".\n\n{d.LastMessage}",
+                $"The server \"{d.Agent.Name}\" could not install \"{d.Certificate.Name}\".\n\n{d.LastMessage}",
                 TimeSpan.FromDays(365),
                 ct);
             d.FailureAlertedThumbprint = d.LastReportedThumbprint;

@@ -4,6 +4,11 @@
     <AssemblyName>easycert-agent</AssemblyName>
     <RootNamespace>EasyCert.Agent</RootNamespace>
     <OutputType>Exe</OutputType>
+    <!-- net11.0: Linux (and tests); net11.0-windows: adds the installation and management windows. -->
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net11.0;net11.0-windows</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest Condition="'$(TargetFramework)' == 'net11.0-windows'">app.manifest</ApplicationManifest>
     <UserSecretsId>easycert-agent</UserSecretsId>
     <!-- Single self-contained file per runtime, e.g. dotnet publish -r win-x64 -->
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
@@ -11,6 +16,15 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0-windows'">
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net11.0-windows'">
+    <Compile Remove="Gui/**" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\EasyCert.Crypto\EasyCert.Crypto.csproj" />
     <ProjectReference Include="..\EasyCert.Contracts\EasyCert.Contracts.csproj" />
@@ -23,7 +37,8 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="update-signing-keys.pem" LogicalName="update-signing-keys.pem" />
-    <None Update="agentsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <EmbeddedResource Include="easycert-agent.service" LogicalName="easycert-agent.service" />
+    <None Update="agentsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="EasyCert.Tests" />

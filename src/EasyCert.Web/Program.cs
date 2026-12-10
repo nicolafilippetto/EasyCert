@@ -177,5 +177,18 @@ app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null);
 app.MapAccountEndpoints();
 
+// Agent packages (the Windows installer), streamed from the core to signed-in users.
+app.MapGet("/downloads/agent/{file}", async (string file, HttpContext ctx, CoreApiClient core) =>
+{
+    var response = await core.DownloadAgentPackageAsync(file, ctx.User.Identity?.Name ?? "unknown", ctx.RequestAborted);
+    ctx.Response.RegisterForDispose(response);
+    if (!response.IsSuccessStatusCode)
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Stream(await response.Content.ReadAsStreamAsync(ctx.RequestAborted), "application/octet-stream", file, enableRangeProcessing: false);
+}).RequireAuthorization();
+
 await app.RunAsync();
 return 0;

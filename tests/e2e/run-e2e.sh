@@ -2,8 +2,10 @@
 # End-to-end test: Pebble (test CA) + acme-dns + EasyCert core + EasyCert agent, all on localhost.
 #
 #   1. registers a CA account and a domain (acme-dns registration + CNAME delegation),
-#   2. enrolls an agent with a one-time token and approves it,
-#   3. issues a certificate with dns-01 through acme-dns and has the agent install it,
+#   2. installs an agent with the one-line Linux command shown in the portal (downloaded from the core,
+#      under a prefix instead of as root) and approves it,
+#   3. issues a certificate with dns-01 through acme-dns, allows it to the server, chooses with
+#      "easycert-agent setup" where it goes, and checks the agent installs it,
 #   4. forces a renewal and checks the agent installs the new certificate.
 #
 #   5. (PORTAL_UI=1, or auto when Playwright is installed) drives the portal in Chromium with a
@@ -48,9 +50,12 @@ wait_for() {
 
 step "Building"
 dotnet build "$ROOT/src/EasyCert.Core" -c "$CONFIG" -v q -nologo >/dev/null
-dotnet build "$ROOT/src/EasyCert.Agent" -c "$CONFIG" -v q -nologo >/dev/null
 CORE_DLL="$ROOT/src/EasyCert.Core/bin/$CONFIG/net11.0/EasyCert.Core.dll"
-AGENT_DLL="$ROOT/src/EasyCert.Agent/bin/$CONFIG/net11.0/easycert-agent.dll"
+case "$(uname -m)" in x86_64) RID=linux-x64 ;; aarch64) RID=linux-arm64 ;; *) echo "unsupported architecture" >&2; exit 1 ;; esac
+# The agent package the core hands out, as in the release images.
+dotnet publish "$ROOT/src/EasyCert.Agent" -c "$CONFIG" -f net11.0 -r "$RID" -o "$WORK/agent-build" -v q -nologo >/dev/null
+mkdir -p "$WORK/agent-updates"
+cp "$WORK/agent-build/easycert-agent" "$WORK/agent-updates/easycert-agent-$RID"
 
 step "Starting DNS (challtestsrv, acme-dns, proxy) and Pebble"
 start challtestsrv "$TOOLS/pebble-challtestsrv" -dnsserver 127.0.0.1:18053 -management 127.0.0.1:18055 -http01 "" -https01 "" -tlsalpn01 "" -doh ""
@@ -108,6 +113,7 @@ EasyCert__AcmeDns__CheckNameServers__0=127.0.0.1:18052 \
 EasyCert__AcmeDns__PropagationSeconds=0 \
 EasyCert__Renewal__CheckIntervalMinutes=1 \
 EasyCert__AcmeExtraTrustedRootsFile="$PEBBLE_TEST_DIR/certs/pebble.minica.pem" \
+EasyCert__AgentUpdatesDirectory="$WORK/agent-updates" \
 start core dotnet "$CORE_DLL"
 wait_for "core" "curl -sf http://127.0.0.1:18080/healthz"
 # The data protection key ring is encrypted with the master key.
@@ -131,56 +137,66 @@ echo "CNAME _acme-challenge.app.e2e.test -> $TARGET"
 curl -sf -X POST http://127.0.0.1:18055/set-cname -d "{\"host\":\"_acme-challenge.app.e2e.test.\",\"target\":\"$TARGET.\"}"
 [[ "$(api POST "/domains/$DOMAIN_ID/check" | jq -r .delegationStatus)" == Ok ]]
 
-step "Enrolling agent"
+step "Installing the agent with the one-line command"
 ENROLL="$(api POST /enrollment-tokens -d '{"description":"e2e","validHours":1}')"
-SECRET="$(jq -r .secret <<<"$ENROLL")"; FINGERPRINT="$(jq -r .caFingerprint <<<"$ENROLL")"
-mkdir -p "$WORK/agent/out"
-cat >"$WORK/agent/agentsettings.json" <<CFG
-{
-  "Agent": {
-    "ServerUrl": "https://localhost:18443",
-    "CaFingerprint": "$FINGERPRINT",
-    "StateDirectory": "$WORK/agent/state",
-    "AllowedPaths": [ "$WORK/agent/out" ],
-    "Actions": {
-      "web": { "Type": "Folder", "Directory": "$WORK/agent/out/web", "Format": "All", "PasswordFile": "$WORK/agent/out/web/pfx.pass",
-               "AllowedNames": [ "app.e2e.test", "*.app.e2e.test" ],
-               "PostCommand": { "Program": "/usr/bin/touch", "Arguments": [ "$WORK/agent/out/web/reloaded-{thumbprint}" ] } }
-    }
-  }
-}
-CFG
-dotnet "$AGENT_DLL" check-config --config "$WORK/agent/agentsettings.json"
-# A wrong fingerprint must be refused before anything is sent.
-sed "s/$FINGERPRINT/sha256:$(printf '0%.0s' {1..64})/" "$WORK/agent/agentsettings.json" >"$WORK/agent/bad.json"
-if dotnet "$AGENT_DLL" enroll --token "$SECRET" --config "$WORK/agent/bad.json" >"$WORK/bad-enroll.log" 2>&1; then echo "enrollment with a wrong CA fingerprint succeeded" >&2; exit 1; fi
-dotnet "$AGENT_DLL" enroll --token "$SECRET" --config "$WORK/agent/agentsettings.json"
-# The token is single use.
-if dotnet "$AGENT_DLL" enroll --token "$SECRET" --config "$WORK/agent/bad.json" >/dev/null 2>&1; then exit 1; fi
-start agent dotnet "$AGENT_DLL" run --config "$WORK/agent/agentsettings.json"
-wait_for "agent heartbeat" "api GET /agents | jq -e '.[0].actions | length == 1'"
+CODE="$(jq -r .associationCode <<<"$ENROLL")"; LINUX_COMMAND="$(jq -r .linuxCommand <<<"$ENROLL")"
+echo "$LINUX_COMMAND"
+api GET /agent-packages | jq -e --arg f "easycert-agent-$RID" 'map(.fileName) | index($f) != null' >/dev/null
+[[ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:18443/api/agent/v1/install/not-a-token)" == 404 ]]
+# A code whose CA fingerprint is not this server's is refused before anything is sent.
+BAD_CODE="${CODE%.*}.$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')"
+if "$WORK/agent-build/easycert-agent" install --server localhost:18443 --code "$BAD_CODE" --prefix "$WORK/bad" >"$WORK/bad-install.log" 2>&1; then
+  echo "installation with a wrong CA fingerprint succeeded" >&2; exit 1
+fi
+grep -q "not the EasyCert server" "$WORK/bad-install.log"
+# What the portal shows, run without sudo under a prefix (EASYCERT_AGENT_PREFIX) instead of as root.
+[[ "$LINUX_COMMAND" == *" | sudo sh" ]]
+eval "${LINUX_COMMAND% | sudo sh}" | EASYCERT_AGENT_PREFIX="$WORK/agent" sh
+# The code is single use.
+if { eval "${LINUX_COMMAND% | sudo sh}" | EASYCERT_AGENT_PREFIX="$WORK/agent2" sh; } >/dev/null 2>&1; then echo "association code reused" >&2; exit 1; fi
+AGENT="$WORK/agent/opt/easycert-agent/easycert-agent"
+AGENT_CONFIG="$WORK/agent/etc/easycert-agent/agentsettings.json"
+[[ "$(stat -c %a "$AGENT_CONFIG")" == 600 ]]
+[[ "$(stat -c %a "$WORK/agent/var/lib/easycert-agent")" == 700 ]]
+chmod 660 "$AGENT_CONFIG"
+if "$AGENT" run --config "$AGENT_CONFIG" >/dev/null 2>&1; then echo "started with a group-writable configuration" >&2; exit 1; fi
+chmod 600 "$AGENT_CONFIG"
+start agent "$AGENT" run --config "$AGENT_CONFIG"
+wait_for "agent heartbeat" "api GET /agents | jq -e '.[0].lastSeenAt != null'"
 AGENT_ID="$(api GET /agents | jq -r '.[0].id')"
 [[ "$(api GET /agents | jq -r '.[0].state')" == Pending ]]
 api POST "/agents/$AGENT_ID/approve" >/dev/null
 
-step "Requesting certificate and deployment"
+step "Requesting a certificate and allowing it to the server"
 CERT_ID="$(api POST /certificates -d "{\"name\":\"app\",\"dnsNames\":[\"app.e2e.test\",\"*.app.e2e.test\"],\"caAccountId\":\"$CA_ID\"}" | jq -r .id)"
-api POST /deployments -d "{\"agentId\":\"$AGENT_ID\",\"certificateId\":\"$CERT_ID\",\"action\":\"web\"}" >/dev/null
+api POST /deployments -d "{\"agentId\":\"$AGENT_ID\",\"certificateId\":\"$CERT_ID\"}" >/dev/null
+if api POST /deployments -d "{\"agentId\":\"$AGENT_ID\",\"certificateId\":\"$CERT_ID\"}" >/dev/null 2>&1; then echo "duplicate grant accepted" >&2; exit 1; fi
 wait_for "issuance" "api GET /certificates/$CERT_ID | jq -e '.certificate.thumbprint != null'"
 THUMB1="$(api GET "/certificates/$CERT_ID" | jq -r .certificate.thumbprint)"
+# Allowed but not configured on the server yet: nothing is installed.
+wait_for "grant known to the agent" "jq -e '.grants | length == 1' '$WORK/agent/var/lib/easycert-agent/state.json'"
+[[ "$(api GET "/certificates/$CERT_ID" | jq -r '.deployments[0].configured')" == false ]]
+"$AGENT" status --config "$AGENT_CONFIG" | grep -q "NOT configured"
+
+step "Choosing on the server where the certificate goes (easycert-agent setup)"
+WEB="$WORK/agent/out/web"
+printf '%s\n' 1 a 1 "$WEB" all "" "" "/usr/bin/touch $WEB/reloaded-{thumbprint}" b q | "$AGENT" setup --config "$AGENT_CONFIG" >"$WORK/setup.log"
+"$AGENT" check-config --config "$AGENT_CONFIG"
 wait_for "installation" "api GET /certificates/$CERT_ID | jq -e '.deployments[0].upToDate == true'"
-for f in cert.pem chain.pem fullchain.pem privkey.pem certificate.pfx certificate.der "reloaded-$THUMB1"; do test -f "$WORK/agent/out/web/$f"; done
-openssl x509 -in "$WORK/agent/out/web/cert.pem" -noout -ext subjectAltName | grep -q "DNS:\*.app.e2e.test"
-openssl x509 -in "$WORK/agent/out/web/cert.pem" -noout -text | grep -q "ASN1 OID: secp384r1"
-[[ "$(stat -c %a "$WORK/agent/out/web/privkey.pem")" == 600 ]]
-openssl pkcs12 -in "$WORK/agent/out/web/certificate.pfx" -passin "file:$WORK/agent/out/web/pfx.pass" -nokeys -noout
+api GET "/certificates/$CERT_ID" | jq -e '.deployments[0].configured and (.deployments[0].targets[0] | startswith("Folder: "))' >/dev/null
+for f in cert.pem chain.pem fullchain.pem privkey.pem certificate.pfx certificate.der "reloaded-$THUMB1"; do test -f "$WEB/$f"; done
+openssl x509 -in "$WEB/cert.pem" -noout -ext subjectAltName | grep -q "DNS:\*.app.e2e.test"
+openssl x509 -in "$WEB/cert.pem" -noout -text | grep -q "ASN1 OID: secp384r1"
+[[ "$(stat -c %a "$WEB/privkey.pem")" == 600 ]]
+openssl pkcs12 -in "$WEB/certificate.pfx" -passin "file:$WEB/certificate.pass" -nokeys -noout
+"$AGENT" status --config "$AGENT_CONFIG" | grep -q "installed"
 echo "Installed $THUMB1"
 
 step "Forcing a renewal"
 api POST "/certificates/$CERT_ID/renew" >/dev/null
 wait_for "renewal" "api GET /certificates/$CERT_ID | jq -e '.certificate.thumbprint != \"$THUMB1\"'"
 THUMB2="$(api GET "/certificates/$CERT_ID" | jq -r .certificate.thumbprint)"
-wait_for "re-installation" "test -f '$WORK/agent/out/web/reloaded-$THUMB2'"
+wait_for "re-installation" "test -f '$WEB/reloaded-$THUMB2'"
 wait_for "report" "api GET /certificates/$CERT_ID | jq -e '.deployments[0].upToDate == true'"
 
 PORTAL_UI="${PORTAL_UI:-auto}"

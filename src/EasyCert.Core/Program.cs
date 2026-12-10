@@ -33,6 +33,7 @@ builder.Services.AddSingleton(KeyAlgorithms.Default);
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddSingleton<ApiToken>();
 builder.Services.AddSingleton<AgentCa>();
+builder.Services.AddSingleton<EasyCert.Core.Agents.AgentPackages>();
 builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<Audit>();
 builder.Services.AddScoped<AlertService>();

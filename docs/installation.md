@@ -94,7 +94,8 @@ precedence over the generated password, and the portal can no longer change it.
 2. **Domains → Add**: add every name (the apex, `www`, `intranet`...). One entry covers the name and its
    wildcard. Create the CNAME shown, press *Check now* until it says *Delegated*.
 3. **Certificates → New**: name, DNS names, CA and key algorithm. The first issuance starts immediately.
-4. Assign it to servers from the certificate page (see [agent.md](agent.md)).
+4. Allow it to servers from the certificate page or from **Servers**, then choose on each server where it goes
+   (see [agent.md](agent.md)).
 
 ### Recommended: lock issuance to your ACME account (CAA)
 
@@ -163,7 +164,8 @@ signed agent (release images do).
 |---|---|
 | Domain stays *CNAME not found* | `dig CNAME _acme-challenge.<name>`: the record must point to the target shown, with no extra zone suffix. |
 | Validation fails | From outside: `dig TXT _acme-challenge.<name>` must reach acme-dns (port 53 open, NS delegation correct). |
-| Agent cannot enroll | Fingerprint copied exactly; port 8443 reachable; the agent's clock is correct. |
+| Agent cannot be installed | Code copied whole and not expired or used; port 8443 reachable from the server; the server's clock is correct. |
+| Certificate shown as *To configure on the server* | Choose where it goes on the server: Start menu → EasyCert Agent, or `sudo easycert-agent setup`. |
 | Portal answers 403 | The client network is not in `AllowedNetworks`; behind a proxy, set `TrustedProxies`. |
 | No e-mails | **E-mail alerts → Send a test message** shows the SMTP server's answer; `docker compose logs core` has the details. |
 | Setup code lost or expired | `docker compose restart web`, then `docker compose logs web \| grep "setup code"`. |

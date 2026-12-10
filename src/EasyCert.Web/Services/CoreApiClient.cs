@@ -40,6 +40,17 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
     public Task DeleteDeploymentAsync(Guid id) => SendAsync(HttpMethod.Delete, $"deployments/{id}");
 
     public Task<List<AgentDto>> AgentsAsync() => GetAsync<List<AgentDto>>("agents");
+    public Task<List<AgentPackageDto>> AgentPackagesAsync() => GetAsync<List<AgentPackageDto>>("agent-packages");
+
+    /// <summary>Streams an agent package from the core; the caller disposes the response.</summary>
+    public async Task<HttpResponseMessage> DownloadAgentPackageAsync(string fileName, string actor, CancellationToken ct)
+    {
+        _token ??= (await File.ReadAllTextAsync(options.Value.CoreApiTokenFile, ct)).Trim();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/admin/agent-packages/" + Uri.EscapeDataString(fileName));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+        request.Headers.Add("X-EasyCert-Actor", actor);
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
     public Task<List<DeploymentDto>> AgentDeploymentsAsync(Guid id) => GetAsync<List<DeploymentDto>>($"agents/{id}/deployments");
     public Task ApproveAgentAsync(Guid id) => SendAsync(HttpMethod.Post, $"agents/{id}/approve");
     public Task DisableAgentAsync(Guid id) => SendAsync(HttpMethod.Post, $"agents/{id}/disable");

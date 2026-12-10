@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using EasyCert.Contracts;
+using EasyCert.Core.Agents;
 using EasyCert.Core.Data;
 using EasyCert.Core.Security;
 using EasyCert.Core.Services;
@@ -25,6 +26,9 @@ public static partial class AgentEndpoints
 
         root.MapPost("/enroll", Enroll).RequireRateLimiting(EnrollRateLimitPolicy);
         root.MapGet("/ca.pem", (AgentCa ca) => Results.Text(ca.CertificatePem, "application/x-pem-file"));
+        root.MapGet("/install/{secret}", InstallScriptFor).RequireRateLimiting(EnrollRateLimitPolicy);
+        root.MapGet("/download/{file}", (string file, AgentPackages packages) =>
+            packages.Find(file) is { } path ? Results.File(path, "application/octet-stream", file) : Results.NotFound());
 
         // Everything else requires a valid client certificate from an enrolled agent.
         var authed = root.MapGroup("").AddEndpointFilter(async (ctx, next) =>
@@ -50,7 +54,7 @@ public static partial class AgentEndpoints
         });
 
         authed.MapPost("/heartbeat", Heartbeat);
-        authed.MapGet("/deployments/{id:guid}/material", Material);
+        authed.MapGet("/grants/{id:guid}/material", Material);
         authed.MapPost("/identity/renew", RenewIdentity);
         authed.MapGet("/update/manifest", UpdateManifest);
         authed.MapGet("/update/package/{file}", UpdatePackage);
@@ -61,10 +65,9 @@ public static partial class AgentEndpoints
     private static async Task<IResult> Enroll(EnrollRequest req, HttpContext http, CoreDbContext db, AgentCa ca, Audit audit, ILoggerFactory lf, CancellationToken ct)
     {
         var logger = lf.CreateLogger("EasyCert.Enroll");
-        var hash = AdminEndpoints.HashToken(req.Token ?? "");
         var now = DateTimeOffset.UtcNow;
-        var token = await db.EnrollmentTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
-        if (token is null || token.UsedAt is not null || token.ExpiresAt < now)
+        var token = await FindUsableTokenAsync(db, req.Token, now, ct);
+        if (token is null)
         {
             logger.LogWarning("Rejected enrollment from {Ip}: invalid, used or expired token", http.Connection.RemoteIpAddress);
             return Results.Json(new ApiError("The enrollment token is invalid, expired or already used."), statusCode: StatusCodes.Status403Forbidden);
@@ -114,10 +117,10 @@ public static partial class AgentEndpoints
         agent.Version = Clean(req.AgentVersion, 50);
         agent.Hostname = Clean(req.Hostname, 255);
         agent.Os = Clean(req.OsDescription, 255);
-        var actions = (req.Actions ?? []).Take(100)
-            .Select(a => new AgentActionInfo(Clean(a.Name, 100), Clean(a.Type, 50), a.Description is null ? null : Clean(a.Description, 300)))
+        var configured = (req.Configured ?? []).Take(200)
+            .Select(c => new ConfiguredCertificate(Clean(c.CertificateName, 100), (c.Targets ?? []).Take(20).Select(t => Clean(t, 300)).ToList()))
             .ToList();
-        agent.ActionsJson = JsonSerializer.Serialize(actions, AgentApi.Json);
+        agent.ConfiguredJson = JsonSerializer.Serialize(configured, AgentApi.Json);
 
         if (agent.State != AgentState.Approved)
         {
@@ -129,7 +132,7 @@ public static partial class AgentEndpoints
             .Where(d => d.AgentId == agent.Id).ToListAsync(ct);
         foreach (var report in (req.Reports ?? []).Take(500))
         {
-            var d = deployments.FirstOrDefault(x => x.Id == report.DeploymentId);
+            var d = deployments.FirstOrDefault(x => x.Id == report.GrantId);
             if (d is null)
             {
                 continue;
@@ -148,11 +151,11 @@ public static partial class AgentEndpoints
 
         await db.SaveChangesAsync(ct);
 
-        var assignments = deployments
+        var grants = deployments
             .Where(d => d.Certificate?.CurrentVersion is not null && d.Certificate.Enabled)
-            .Select(d => new DeploymentAssignment(d.Id, d.CertificateId, d.Certificate!.Name, d.Certificate.CurrentVersion!.Thumbprint, d.Action))
+            .Select(d => new CertificateGrant(d.Id, d.CertificateId, d.Certificate!.Name, d.Certificate.CurrentVersion!.Thumbprint, d.Certificate.DnsNames, d.Certificate.CurrentVersion.NotAfter))
             .ToList();
-        return Results.Ok(new HeartbeatResponse(AgentState.Approved, assignments, options.Value.AgentEndpoint.PollSeconds, FindUpdate(options.Value, agent.Version)));
+        return Results.Ok(new HeartbeatResponse(AgentState.Approved, grants, options.Value.AgentEndpoint.PollSeconds, FindUpdate(options.Value, agent.Version)));
     }
 
     private static async Task<IResult> Material(Guid id, HttpContext http, CoreDbContext db, SecretProtector protector, ILoggerFactory lf, CancellationToken ct)
@@ -172,6 +175,40 @@ public static partial class AgentEndpoints
 
         lf.CreateLogger("EasyCert.Material").LogInformation("Delivering {Certificate} ({Thumbprint}) to agent {Agent}", d.Certificate.Name, v.Thumbprint, agent.Name);
         return Results.Ok(new CertificateMaterial(d.Id, d.CertificateId, v.Thumbprint, v.FullChainPem, protector.Unprotect(v.PrivateKeyProtected), d.Certificate.DnsNames, v.NotAfter));
+    }
+
+    /// <summary>
+    /// The one-line Linux installation script for an enrollment token. Reading it does not use the token;
+    /// it is served only while the token is valid. The server URL is the one the script was fetched from.
+    /// </summary>
+    private static async Task<IResult> InstallScriptFor(string secret, HttpContext http, CoreDbContext db, AgentCa ca, AgentPackages packages, CancellationToken ct)
+    {
+        if (await FindUsableTokenAsync(db, secret, DateTimeOffset.UtcNow, ct) is null)
+        {
+            return Results.Text("echo 'EasyCert: this installation link is invalid, expired or already used. Create a new one in the portal (Servers).' >&2; exit 1\n", "text/x-shellscript", statusCode: StatusCodes.Status404NotFound);
+        }
+
+        var serverUrl = $"https://{http.Request.Host.Value}";
+        if (!InstallScript.IsSafeServerUrl(serverUrl))
+        {
+            return Results.BadRequest();
+        }
+
+        return Results.Text(InstallScript.Build(serverUrl, secret, ca, packages.List()), "text/x-shellscript");
+    }
+
+    private static async Task<EnrollmentToken?> FindUsableTokenAsync(CoreDbContext db, string? secret, DateTimeOffset now, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length > 200)
+        {
+            return null;
+        }
+
+        // An association code may be pasted whole: only its secret part is the token.
+        var plain = AssociationCode.TryParse(secret, out var fromCode, out _) ? fromCode : secret.Trim();
+        var hash = AdminEndpoints.HashToken(plain);
+        var token = await db.EnrollmentTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
+        return token is null || token.UsedAt is not null || token.ExpiresAt < now ? null : token;
     }
 
     private static async Task<IResult> RenewIdentity(RenewIdentityRequest req, HttpContext http, CoreDbContext db, AgentCa ca, Audit audit, CancellationToken ct)

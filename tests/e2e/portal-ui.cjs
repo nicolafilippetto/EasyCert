@@ -129,6 +129,28 @@ async function breakGlassSignIn(page, password) {
     await p.screenshot({ path: `${shots}/${path.replace('/', '-').toLowerCase()}.png`, fullPage: true });
   }
 
+  // Servers: create an association code and show both installation tabs; expand a server's certificates.
+  await p.goto(base + 'agents');
+  await p.waitForSelector('h1');
+  await p.click('text=+ Add a server');
+  await p.click('text=Create association code');
+  await p.waitForSelector('#association-code');
+  expect((await p.textContent('#association-code')).startsWith('EC1.'), 'association code shown');
+  await p.waitForTimeout(500);
+  await p.screenshot({ path: `${shots}/agents-add-windows.png`, fullPage: true });
+  await p.click('button.tab:has-text("Linux")');
+  await p.waitForSelector('#linux-command');
+  expect((await p.textContent('#linux-command')).includes('--pinnedpubkey'), 'one-line Linux command shown');
+  await p.screenshot({ path: `${shots}/agents-add-linux.png`, fullPage: true });
+  await p.click('text=Done');
+  const certificatesButton = p.locator('button:has-text("Certificates")').first();
+  if (await certificatesButton.count() > 0) {
+    await certificatesButton.click();
+    await p.waitForSelector('.subrow');
+    await p.waitForTimeout(500);
+    await p.screenshot({ path: `${shots}/agents-certificates.png`, fullPage: true });
+  }
+
   // Certificate detail page, reached from the list. The list is filled after the first render.
   await p.goto(base + 'certificates');
   await p.waitForSelector('h1');

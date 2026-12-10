@@ -62,7 +62,7 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
         {
             e.HasOne(x => x.Agent).WithMany(a => a.Deployments).HasForeignKey(x => x.AgentId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Certificate).WithMany(c => c.Deployments).HasForeignKey(x => x.CertificateId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => new { x.AgentId, x.CertificateId, x.Action }).IsUnique();
+            e.HasIndex(x => new { x.AgentId, x.CertificateId }).IsUnique();
         });
 
         b.Entity<AuditEvent>().HasIndex(x => x.At);

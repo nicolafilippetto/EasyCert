@@ -3,8 +3,8 @@
 Self-hosted platform that **obtains, renews and installs TLS certificates on all your servers automatically**,
 with a clear web portal to see the state of everything.
 
-> Add a domain once, approve the agent on a server, and from then on the certificate renews and installs
-> itself. You only look at the dashboard.
+> Add a domain once, install the agent on a server and choose where the certificate goes, and from then on
+> it renews and installs itself. You only look at the dashboard.
 
 ![Dashboard](docs/images/dashboard.png)
 
@@ -14,12 +14,15 @@ with a clear web portal to see the state of everything.
   Services with External Account Binding (EAB). Wildcards included.
 - **DNS-01 through a dedicated acme-dns server**: each name delegates `_acme-challenge` with one CNAME.
   Your DNS provider's API keys are never needed, and acme-dns (port 53) is the only service on the Internet.
-- **Agents for Windows and Linux** (.NET, single executable): enrolled with a one-time token and approved by
-  hand, then they only connect *out* to EasyCert over mutual TLS. They install certificates into **IIS**
-  (HTTP.sys bindings), the **Windows certificate store**, **Tomcat** (PKCS#12 or PEM) or **folders**
-  (PEM, PFX, DER), converting formats locally, report the result and **update themselves with signed packages**.
-- **The server cannot run commands on your servers**: pre/post-install commands and allowed paths exist only
-  in the agent's local configuration. The central server can only say "run action X with this certificate".
+- **Agents for Windows and Linux** (.NET, single executable). On Windows: download it from the portal,
+  double-click, type the EasyCert address and the association code; a small window then lets you pick the
+  **IIS websites**, the **certificate store**, **folders** (PEM, PFX, DER) or **Tomcat** for each certificate.
+  Silent installation for scripts too. On Linux: **one command** copied from the portal, then
+  `sudo easycert-agent setup`. Agents only connect *out* to EasyCert over mutual TLS, report the result of
+  every installation and **update themselves with signed packages**.
+- **The portal authorizes, the server decides**: in the portal you choose which certificates a server may
+  receive; where they go and which commands run is chosen only on the server itself. EasyCert cannot run
+  commands on your servers.
 - **Portal** with dashboard and charts, **passkey-only sign-in** (no passwords), IP filter, an alerted
   break-glass account and a full activity log.
 - **E-mail alerts**: certificates about to expire, failed renewals, failed installations, agents offline,
@@ -65,15 +68,17 @@ docker compose up -d       # builds the images locally, or set EASYCERT_IMAGE_PR
    **E-mail alerts**: set the recipients and the SMTP server, and send a test message.
 3. **Certificate authorities**: add Let's Encrypt (or your CA with EAB).
 4. **Domains**: add each name and create the CNAME record the portal shows.
-5. **Servers**: create an enrollment token, install the agent ([docs/agent.md](docs/agent.md)), approve it.
-6. **Certificates**: create the certificate and assign it to the server's action. Done.
+5. **Servers → Add a server**: install the agent with the association code (Windows) or the one-line command
+   (Linux), see [docs/agent.md](docs/agent.md), then approve it.
+6. **Certificates**: create the certificate and allow it to the server. On the server, choose where it goes
+   (IIS sites, store, folder, Tomcat). Done.
 
 ## Documentation
 
 | | |
 |---|---|
 | [Installation and operations](docs/installation.md) | DNS delegation, first-run setup, portal certificate, backups, upgrades |
-| [Agent](docs/agent.md) | Installing on Windows/Linux, actions for IIS, Tomcat, cert store and folders |
+| [Agent](docs/agent.md) | Installing on Windows/Linux, choosing IIS sites, store, folders and Tomcat |
 | [Architecture](docs/architecture.md) | Components, protocols, data |
 | [Security](docs/security.md) | Threat model, cryptography, post-quantum |
 | [Development](docs/development.md) | Building, tests (Pebble), CI, releases and signing keys |

@@ -1,36 +1,39 @@
 namespace EasyCert.Agent.Installers;
 
 /// <summary>Writes the certificate into a folder as PEM files, a PFX, DER, or all of them.</summary>
-public sealed class FolderInstaller(PathGuard guard) : IInstaller
+public sealed class FolderInstaller : IInstaller
 {
-    public string Type => "Folder";
+    public static readonly string[] Formats = ["Pem", "Pfx", "Der", "All"];
 
-    public IEnumerable<string> Validate(string actionName, ActionOptions action)
+    public string Type => TargetTypes.Folder;
+
+    public IEnumerable<string> Validate(string label, TargetOptions target)
     {
-        if (string.IsNullOrWhiteSpace(action.Directory))
+        if (string.IsNullOrWhiteSpace(target.Directory) || !Path.IsPathFullyQualified(target.Directory))
         {
-            yield return $"Action {actionName}: Directory is required.";
-        }
-        else if (!guard.IsAllowed(action.Directory))
-        {
-            yield return $"Action {actionName}: {action.Directory} is not inside AllowedPaths.";
+            yield return $"{label}: the folder must be a full path.";
         }
 
-        var format = (action.Format ?? "Pem").ToUpperInvariant();
+        var format = (target.Format ?? "Pem").ToUpperInvariant();
         if (format is not ("PEM" or "PFX" or "DER" or "ALL"))
         {
-            yield return $"Action {actionName}: Format must be Pem, Pfx, Der or All.";
+            yield return $"{label}: Format must be Pem, Pfx, Der or All.";
         }
 
-        if (format is "PFX" or "ALL" && string.IsNullOrWhiteSpace(action.PasswordFile))
+        if (format is "PFX" or "ALL" && string.IsNullOrWhiteSpace(target.PasswordFile))
         {
-            yield return $"Action {actionName}: PasswordFile is required for the Pfx format.";
+            yield return $"{label}: a password file is required for the Pfx format.";
+        }
+        else if (!string.IsNullOrWhiteSpace(target.PasswordFile) && !Path.IsPathFullyQualified(target.PasswordFile))
+        {
+            yield return $"{label}: the password file must be a full path.";
         }
     }
 
     public Task<string> InstallAsync(InstallContext ctx, CancellationToken ct)
     {
-        var a = ctx.Action;
+        var a = ctx.Target;
+        var guard = ctx.Guard;
         var dir = guard.Check(a.Directory!);
         var format = (a.Format ?? "Pem").ToUpperInvariant();
         var keyMode = FileWriter.ParseMode(a.KeyFileMode);
@@ -65,6 +68,6 @@ public sealed class FolderInstaller(PathGuard guard) : IInstaller
             Put(name + ".der", ctx.Bundle.LeafDer, FileWriter.PublicMode);
         }
 
-        return Task.FromResult($"Wrote {string.Join(", ", written)} to {dir}");
+        return Task.FromResult($"wrote {string.Join(", ", written)} to {dir}");
     }
 }

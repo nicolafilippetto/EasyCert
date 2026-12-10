@@ -37,15 +37,21 @@ forces a renewal.
 
 ## Agents
 
-- **Enrollment**: an administrator creates a single-use token (valid 1 hour to 7 days). The agent first
-  downloads the agent CA certificate and checks it against the SHA-256 fingerprint in its configuration, so it
-  never sends the token to an impostor. It generates its key pair locally and sends a CSR with the token,
-  its host name, OS and the *names and types* of its actions (never their commands or paths).
+- **Association**: an administrator creates an association code (single use, valid 1 hour to 7 days). The
+  code holds the enrollment secret and the SHA-256 fingerprint of the agent CA. The agent first downloads the
+  agent CA certificate and checks it against that fingerprint, so it never sends the secret to an impostor.
+  It generates its key pair locally and sends a CSR with the secret, its host name and OS.
+  On Linux the portal also offers a one-line command: `curl` with the core's public key pinned fetches a
+  script (generated for that code) that downloads the agent package from the core, checks its SHA-256 and
+  runs `easycert-agent install`.
 - **Approval**: the agent appears as *Pending* and gets nothing until an administrator approves it.
+- **Grants**: the administrator allows certificates to the server (one grant per server and certificate).
 - **Operation**: every minute (configurable) the agent sends a heartbeat over mutual TLS with its client
-  certificate. The answer lists its assignments (certificate, version thumbprint, action name). When a
-  thumbprint changes the agent downloads the material, installs it with the local action and reports the
-  result. The client certificate is renewed automatically before it expires.
+  certificate, with a description of what is configured locally (e.g. "IIS: Default Web Site"), shown in
+  the portal. The answer lists its grants (certificate, name, current version thumbprint). For every
+  granted certificate that is configured locally, when the thumbprint or the local destinations change, the
+  agent downloads the material, installs it to each destination and reports the result. The client
+  certificate is renewed automatically before it expires.
 - **Updates**: when the core has a newer agent version, the agent downloads the signed manifest and the
   package, checks the signature against the public keys built into the agent and the package hash
   against the manifest, then replaces itself. The core only relays files and cannot forge an update.

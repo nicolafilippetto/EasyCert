@@ -10,10 +10,10 @@
 | `src/EasyCert.Hosting` | Shared by core and portal: Data Protection with the master key |
 | `src/EasyCert.Core` | Core service (minimal APIs, EF Core + SQLite, workers) |
 | `src/EasyCert.Web` | Portal (Blazor, ASP.NET Core Identity with passkeys) |
-| `src/EasyCert.Agent` | Agent (worker service, installers) |
+| `src/EasyCert.Agent` | Agent (worker service, installers, `install`/`setup` commands; `Gui/` = Windows windows, built for `net11.0-windows` only) |
 | `tests/EasyCert.Tests` | Unit and Pebble integration tests (xUnit v3) |
 | `tests/e2e` | End-to-end script, DNS helper, Playwright portal test |
-| `deploy/` | Dockerfiles, compose file, setup and agent install scripts |
+| `deploy/` | Dockerfiles, compose file and setup script |
 | `tools/` | Release helpers (update signing) |
 
 ## Build and test
@@ -37,9 +37,10 @@ export PEBBLE_TEST_DIR=$(go env GOMODCACHE)/github.com/letsencrypt/pebble/v2@v2.
 ### End-to-end
 
 `tests/e2e/run-e2e.sh` starts Pebble, challtestsrv, acme-dns, a small DNS proxy, the core, an agent and the
-portal on localhost and checks the whole flow: CA account, domain delegation, enrollment with fingerprint
-pinning and single-use token, approval, wildcard issuance with dns-01, installation in all formats, post
-command, forced renewal and reinstallation, disabling an agent, and in Chromium with a virtual WebAuthn
+portal on localhost and checks the whole flow: CA account, domain delegation, the one-line Linux installation
+(agent downloaded from the core, code refused with a wrong fingerprint and when reused), approval, wildcard
+issuance with dns-01, a grant, `easycert-agent setup`, installation in all formats, post command, forced
+renewal and reinstallation, disabling an agent, and in Chromium with a virtual WebAuthn
 authenticator: first-run setup with the code from the log, passkey registration and sign-in, break-glass sign-in
 and a new break-glass password. See the header of the script for the tools it needs (the CI job installs them).
 
@@ -57,7 +58,8 @@ TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
 
 - build (warnings are errors, .NET analyzers), unit + Pebble tests, vulnerable NuGet packages,
   end-to-end test with screenshots of the portal as an artifact;
-- Windows build and tests, single-file agent publish;
+- Windows build and tests, single-file agent publish, and a smoke test that renders every agent window to a
+  PNG (artifact `agent-windows-screenshots`);
 - the three container images: build, start and health check, Trivy scan;
 - gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
 - dependency review on pull requests (public repository).
@@ -99,12 +101,14 @@ acme-dns is a static Go binary on distroless `static`: no libc, no shell.
 
 Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 
-1. runs the tests, publishes the agent for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`;
-2. signs the agent update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`);
+1. runs the tests, publishes the agent for `win-x64`, `win-arm64` (with the Windows windows), `linux-x64`,
+   `linux-arm64`;
+2. puts the packages in the core image (portal downloads, one-line Linux installation) and signs the agent
+   update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`);
 3. builds the images for amd64 and arm64 with SBOM and provenance, pushes them to
    `ghcr.io/<owner>/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
    signs them;
-4. creates the GitHub release with the agents, install scripts, manifest and `SHA256SUMS`.
+4. creates the GitHub release with the agents, manifest and `SHA256SUMS`.
 
 ### One-time repository setup
 

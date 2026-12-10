@@ -100,8 +100,20 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet test --project tests/EasyCert.Tests -c Release
-      - name: Single-file agent
-        run: dotnet publish src/EasyCert.Agent -c Release -r win-x64 -o publish
+      - name: Single-file agent with the Windows windows
+        run: dotnet publish src/EasyCert.Agent -c Release -f net11.0-windows -r win-x64 -o publish
+      - name: Agent smoke test (commands, and every window rendered to a PNG)
+        shell: bash
+        run: |
+          ./publish/easycert-agent.exe version
+          ./publish/easycert-agent.exe gui-selftest gui-screenshots
+          ls gui-screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: agent-windows-screenshots
+          path: gui-screenshots/
+          if-no-files-found: ignore
 
   images:
     name: Container images and image scan
