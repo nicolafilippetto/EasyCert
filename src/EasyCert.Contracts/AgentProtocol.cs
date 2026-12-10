@@ -15,6 +15,9 @@ public static class AgentApi
 {
     public const string Prefix = "/api/agent/v1";
     public const string Enroll = Prefix + "/enroll";
+
+    /// <summary>The agent CA certificate (PEM); public, the agent checks it against its pinned fingerprint.</summary>
+    public const string CaCertificate = Prefix + "/ca.pem";
     public const string Heartbeat = Prefix + "/heartbeat";
     public const string Material = Prefix + "/deployments/{0}/material";
     public const string RenewIdentity = Prefix + "/identity/renew";

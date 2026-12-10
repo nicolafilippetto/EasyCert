@@ -13,5 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\EasyCert.Crypto\EasyCert.Crypto.csproj" />
     <ProjectReference Include="..\..\src\EasyCert.Acme\EasyCert.Acme.csproj" />
+    <ProjectReference Include="..\..\src\EasyCert.Core\EasyCert.Core.csproj" />
+    <ProjectReference Include="..\..\src\EasyCert.Agent\EasyCert.Agent.csproj" />
   </ItemGroup>
 </Project>

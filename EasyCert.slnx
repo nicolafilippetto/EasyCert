@@ -4,6 +4,7 @@
     <Project Path="src/EasyCert.Acme/EasyCert.Acme.csproj" />
     <Project Path="src/EasyCert.Contracts/EasyCert.Contracts.csproj" />
     <Project Path="src/EasyCert.Core/EasyCert.Core.csproj" />
+    <Project Path="src/EasyCert.Agent/EasyCert.Agent.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/EasyCert.Tests/EasyCert.Tests.csproj" />

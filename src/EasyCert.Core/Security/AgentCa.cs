@@ -22,6 +22,7 @@ public sealed class AgentCa : IDisposable
     private readonly string _dir;
     private readonly Lock _lock = new();
     private X509Certificate2 _serverCertificate;
+    private System.Net.Security.SslStreamCertificateContext? _context;
 
     public AgentCa(IOptions<CoreOptions> options, SecretProtector protector, ILogger<AgentCa> logger)
     {
@@ -56,6 +57,24 @@ public sealed class AgentCa : IDisposable
                 }
 
                 return _serverCertificate;
+            }
+        }
+    }
+
+    /// <summary>Cached TLS context for the agent endpoint (rebuilt when the server certificate is renewed).</summary>
+    public System.Net.Security.SslStreamCertificateContext ServerCertificateContext
+    {
+        get
+        {
+            var cert = ServerCertificate;
+            lock (_lock)
+            {
+                if (_context is null || !ReferenceEquals(_context.TargetCertificate, cert))
+                {
+                    _context = System.Net.Security.SslStreamCertificateContext.Create(cert, [Certificate], offline: true);
+                }
+
+                return _context;
             }
         }
     }

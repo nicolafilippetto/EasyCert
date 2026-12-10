@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <Description>EasyCert agent: installs certificates on this server (IIS, Windows store, Tomcat, folders).</Description>
+    <AssemblyName>easycert-agent</AssemblyName>
+    <RootNamespace>EasyCert.Agent</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <UserSecretsId>easycert-agent</UserSecretsId>
+    <!-- Single self-contained file per runtime, e.g. dotnet publish -r win-x64 -->
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EasyCert.Crypto\EasyCert.Crypto.csproj" />
+    <ProjectReference Include="..\EasyCert.Contracts\EasyCert.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="update-signing-keys.pem" LogicalName="update-signing-keys.pem" />
+    <None Update="agentsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EasyCert.Tests" />
+  </ItemGroup>
+</Project>

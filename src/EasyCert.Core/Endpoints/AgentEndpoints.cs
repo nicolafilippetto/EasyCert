@@ -24,6 +24,7 @@ public static partial class AgentEndpoints
             ctx.HttpContext.Connection.LocalPort == agentPort ? await next(ctx) : Results.NotFound());
 
         root.MapPost("/enroll", Enroll).RequireRateLimiting(EnrollRateLimitPolicy);
+        root.MapGet("/ca.pem", (AgentCa ca) => Results.Text(ca.CertificatePem, "application/x-pem-file"));
 
         // Everything else requires a valid client certificate from an enrolled agent.
         var authed = root.MapGroup("").AddEndpointFilter(async (ctx, next) =>

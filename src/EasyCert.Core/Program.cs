@@ -77,9 +77,12 @@ builder.WebHost.ConfigureKestrel(k =>
             var ca = k.ApplicationServices.GetRequiredService<AgentCa>();
             return ValueTask.FromResult(new System.Net.Security.SslServerAuthenticationOptions
             {
-                ServerCertificate = ca.ServerCertificate,
+                ServerCertificateContext = ca.ServerCertificateContext,
                 EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
-                ClientCertificateRequired = false, // optional: enrollment happens before the agent has one
+                // Ask for a client certificate but let connections without one through: enrollment and
+                // the CA download happen before the agent has an identity. Every other agent endpoint
+                // rejects requests without a valid agent certificate.
+                ClientCertificateRequired = true,
                 RemoteCertificateValidationCallback = (_, cert, _, _) =>
                     cert is null || ca.TryValidateAgentCertificate(cert as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(cert.GetRawCertData()), out Guid _),
             });
