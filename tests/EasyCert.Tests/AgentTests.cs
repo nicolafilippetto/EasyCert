@@ -68,22 +68,24 @@ public class AgentTests
     [Fact]
     public void Config_validation_rejects_unknown_types_relative_commands_and_paths_outside_AllowedPaths()
     {
+        var srv = OperatingSystem.IsWindows() ? @"C:\srv\certs" : "/srv/certs";
+        var outside = OperatingSystem.IsWindows() ? @"C:\Windows" : "/etc";
         var registry = InstallerRegistry.CreateDefault(new CommandRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandRunner>.Instance));
         var options = new AgentOptions
         {
             ServerUrl = "https://easycert.test:8443",
             CaFingerprint = "sha256:" + new string('a', 64),
-            AllowedPaths = ["/srv/certs"],
+            AllowedPaths = [srv],
             Certificates =
             {
-                ["ok"] = [new TargetOptions { Type = TargetTypes.Folder, Directory = "/srv/certs/web" }],
+                ["ok"] = [new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "web") }],
                 ["mixed"] =
                 [
-                    new TargetOptions { Type = TargetTypes.Folder, Directory = "/etc" },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = outside },
                     new TargetOptions { Type = "Nginx" },
-                    new TargetOptions { Type = TargetTypes.Folder, Directory = "/srv/certs/x", PostCommand = new CommandOptions { Program = "systemctl" } },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "x"), PostCommand = new CommandOptions { Program = "systemctl" } },
                     new TargetOptions { Type = TargetTypes.Folder, Directory = "relative/dir" },
-                    new TargetOptions { Type = TargetTypes.Folder, Directory = "/srv/certs/p", Format = "Pfx" },
+                    new TargetOptions { Type = TargetTypes.Folder, Directory = Path.Combine(srv, "p"), Format = "Pfx" },
                 ],
             },
         };
@@ -346,14 +348,17 @@ public class AgentTests
             config.Save();
 
             var web = Path.Combine(dir, "web");
-            var input = new StringReader(string.Join('\n', "1", "a", "1", web, "pfx", "", "", "/usr/bin/systemctl reload nginx", "b", "q") + "\n");
+            // The destination menu lists IIS and the Windows store first on Windows.
+            var folderChoice = OperatingSystem.IsWindows() ? "3" : "1";
+            var program = OperatingSystem.IsWindows() ? @"C:\Windows\System32\net.exe" : "/usr/bin/systemctl";
+            var input = new StringReader(string.Join('\n', "1", "a", folderChoice, web, "pfx", "", "", program + " reload nginx", "b", "q") + "\n");
             var output = new StringWriter();
             var registry = InstallerRegistry.CreateDefault(new CommandRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<CommandRunner>.Instance));
             Assert.Equal(0, new ConsoleSetup(ConfigFile.Load(path), registry, input, output).Run());
 
             var target = Assert.Single(ConfigFile.Load(path).Options.TargetsFor("app.example.test"));
             Assert.Equal((TargetTypes.Folder, web, "Pfx", Path.Combine(web, "certificate.pass")), (target.Type, target.Directory, target.Format, target.PasswordFile));
-            Assert.Equal("/usr/bin/systemctl", target.PostCommand!.Program);
+            Assert.Equal(program, target.PostCommand!.Program);
             Assert.Equal(["reload", "nginx"], target.PostCommand.Arguments);
             Assert.Null(target.PreCommand);
             Assert.Contains("Saved", output.ToString(), StringComparison.Ordinal);
