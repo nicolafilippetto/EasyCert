@@ -145,7 +145,8 @@ jobs:
           load: true
           tags: easycert-${{ matrix.image }}:ci
           cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          # A cache that cannot be saved (GitHub cache service unavailable) must not fail the build.
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }},ignore-error=true
       - name: Smoke test (health check of the image itself)
         if: matrix.image != 'acme-dns'
         env:
