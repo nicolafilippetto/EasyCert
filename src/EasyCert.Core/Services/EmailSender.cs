@@ -1,28 +1,21 @@
 using MailKit.Net.Smtp;
 using MailKit.Security;
-using Microsoft.Extensions.Options;
 using MimeKit;
 
 namespace EasyCert.Core.Services;
 
 public interface IEmailSender
 {
-    bool IsConfigured { get; }
-
-    Task SendAsync(IReadOnlyList<string> to, string subject, string body, CancellationToken ct);
+    Task SendAsync(SmtpSettings smtp, IReadOnlyList<string> to, string subject, string body, CancellationToken ct);
 }
 
-public sealed class SmtpEmailSender(IOptionsMonitor<CoreOptions> options, ILogger<SmtpEmailSender> logger) : IEmailSender
+public sealed class SmtpEmailSender : IEmailSender
 {
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(options.CurrentValue.Alerts.Smtp.Host);
-
-    public async Task SendAsync(IReadOnlyList<string> to, string subject, string body, CancellationToken ct)
+    public async Task SendAsync(SmtpSettings smtp, IReadOnlyList<string> to, string subject, string body, CancellationToken ct)
     {
-        var smtp = options.CurrentValue.Alerts.Smtp;
-        if (!IsConfigured || to.Count == 0)
+        if (!smtp.IsConfigured)
         {
-            logger.LogWarning("Email not configured, alert not sent: {Subject}", subject);
-            return;
+            throw new InvalidOperationException("No SMTP server configured.");
         }
 
         var message = new MimeMessage();
@@ -35,21 +28,18 @@ public sealed class SmtpEmailSender(IOptionsMonitor<CoreOptions> options, ILogge
         message.Subject = subject;
         message.Body = new TextPart("plain") { Text = body };
 
-        var security = smtp.Security.ToUpperInvariant() switch
+        var security = smtp.Security switch
         {
-            "SSLONCONNECT" => SecureSocketOptions.SslOnConnect,
-            "NONE" => SecureSocketOptions.None,
+            "SslOnConnect" => SecureSocketOptions.SslOnConnect,
+            "None" => SecureSocketOptions.None,
             _ => SecureSocketOptions.StartTls,
         };
 
-        using var client = new SmtpClient();
+        using var client = new SmtpClient { Timeout = 30_000 };
         await client.ConnectAsync(smtp.Host!, smtp.Port, security, ct);
         if (!string.IsNullOrEmpty(smtp.Username))
         {
-            var password = smtp.PasswordFile is not null && File.Exists(smtp.PasswordFile)
-                ? (await File.ReadAllTextAsync(smtp.PasswordFile, ct)).Trim()
-                : string.Empty;
-            await client.AuthenticateAsync(smtp.Username, password, ct);
+            await client.AuthenticateAsync(smtp.Username, smtp.Password ?? string.Empty, ct);
         }
 
         await client.SendAsync(new MailKit.SendRequest(message), ct);

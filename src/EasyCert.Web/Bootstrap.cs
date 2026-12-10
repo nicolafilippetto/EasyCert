@@ -7,7 +7,7 @@ namespace EasyCert.Web;
 
 internal static class Bootstrap
 {
-    /// <summary>Migrates the portal database, creates the roles and the break-glass account.</summary>
+    /// <summary>Migrates the portal database, creates the roles and the break-glass account, prepares the first-run setup.</summary>
     public static async Task InitializeAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
@@ -32,10 +32,7 @@ internal static class Bootstrap
             await users.AddToRoleAsync(user, Roles.Admin);
         }
 
-        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("EasyCert.Web");
-        if (!await users.Users.AnyAsync(u => !u.IsBreakGlass))
-        {
-            logger.LogWarning("No portal users yet. Sign in with the break-glass account at /Account/BreakGlass and invite the first administrator from the Users page.");
-        }
+        var options = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<WebOptions>>().Value;
+        await scope.ServiceProvider.GetRequiredService<FirstRunSetup>().InitializeAsync(db, options.PublicHostname);
     }
 }

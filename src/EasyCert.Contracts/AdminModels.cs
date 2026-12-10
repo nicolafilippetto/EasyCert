@@ -94,10 +94,52 @@ public sealed record DashboardDto(
     IReadOnlyList<ExpiryBucket> ExpiryTimeline,
     IReadOnlyList<CertificateDto> NextExpiring,
     IReadOnlyList<AuditEventDto> RecentEvents,
-    IReadOnlyList<RenewalPoint> RenewalHistory);
+    IReadOnlyList<RenewalPoint> RenewalHistory,
+    GettingStarted GettingStarted);
+
+/// <summary>Which first steps are done: the dashboard shows a checklist until all are.</summary>
+public sealed record GettingStarted(bool CaAccount, bool Domain, bool Certificate, bool Server, bool Installation, bool EmailAlerts)
+{
+    public bool Done => CaAccount && Domain && Certificate && Server && Installation && EmailAlerts;
+}
 
 public sealed record RenewalPoint(DateOnly Day, int Succeeded, int Failed);
 
 public sealed record SecurityEventRequest(string Kind, string Actor, string? RemoteIp, string? Details);
 
 public sealed record ApiError(string Error);
+
+/// <summary>E-mail alert settings. The SMTP password is never returned, only whether one is set.</summary>
+public sealed record NotificationSettingsDto(
+    IReadOnlyList<string> Recipients,
+    IReadOnlyList<int> ExpiryWarningDays,
+    int AgentOfflineMinutes,
+    string? SmtpHost,
+    int SmtpPort,
+    string SmtpSecurity,
+    string? SmtpUsername,
+    bool SmtpPasswordSet,
+    string SmtpFrom,
+    DateTimeOffset? UpdatedAt,
+    string? UpdatedBy);
+
+/// <summary>
+/// New alert settings. <see cref="SmtpPassword"/>: null keeps the stored password, unless
+/// <see cref="ClearSmtpPassword"/> is set.
+/// </summary>
+public sealed record UpdateNotificationSettingsRequest(
+    IReadOnlyList<string> Recipients,
+    IReadOnlyList<int> ExpiryWarningDays,
+    int AgentOfflineMinutes,
+    string? SmtpHost,
+    int SmtpPort,
+    string SmtpSecurity,
+    string? SmtpUsername,
+    string? SmtpPassword,
+    bool ClearSmtpPassword,
+    string SmtpFrom);
+
+/// <summary>Sends a test message with the given (possibly unsaved) settings.</summary>
+public sealed record TestEmailRequest(UpdateNotificationSettingsRequest Settings, string To);
+
+public sealed record TestEmailResult(bool Success, string Message);

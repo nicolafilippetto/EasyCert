@@ -37,14 +37,9 @@ services:
       EasyCert__AgentEndpoint__PublicUrl: https://${EASYCERT_HOSTNAME}:8443
       EasyCert__AcmeDns__ApiUrl: http://acme-dns:80/
       EasyCert__AcmeDns__Zone: ${ACMEDNS_ZONE}
-      EasyCert__Alerts__Recipients__0: ${ALERT_RECIPIENTS:-}
-      EasyCert__Alerts__Smtp__Host: ${SMTP_HOST:-}
-      EasyCert__Alerts__Smtp__Port: ${SMTP_PORT:-587}
-      EasyCert__Alerts__Smtp__Security: ${SMTP_SECURITY:-StartTls}
-      EasyCert__Alerts__Smtp__Username: ${SMTP_USERNAME:-}
-      EasyCert__Alerts__Smtp__PasswordFile: /run/secrets/smtp_password
-      EasyCert__Alerts__Smtp__From: ${SMTP_FROM:-}
-    secrets: [smtp_password]
+      # E-mail alerts are configured in the portal (E-mail alerts page).
+      EasyCert__MasterKeyFile: /run/secrets/master_key
+    secrets: [master_key]
     volumes:
       - core-data:/data
       - shared:/shared
@@ -68,10 +63,10 @@ services:
       EasyCert__CoreApiTokenFile: /shared/core-api-token
       EasyCert__PublicHostname: ${EASYCERT_HOSTNAME}
       EasyCert__AllowedNetworks__0: ${PORTAL_ALLOWED_NETWORKS:-}
-      EasyCert__BreakGlass__PasswordFile: /run/secrets/breakglass_password
       # Once EasyCert has issued a certificate named "portal", the portal serves it (refreshed hourly).
       EasyCert__Tls__CoreCertificateName: portal
-    secrets: [breakglass_password]
+      EasyCert__MasterKeyFile: /run/secrets/master_key
+    secrets: [master_key]
     volumes:
       - web-data:/data
       - shared:/shared:ro
@@ -82,10 +77,8 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 secrets:
-  breakglass_password:
-    file: ./secrets/breakglass_password
-  smtp_password:
-    file: ./secrets/smtp_password
+  master_key:
+    file: ./secrets/master_key
 
 volumes:
   acme-dns-data:

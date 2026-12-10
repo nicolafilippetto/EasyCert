@@ -94,7 +94,9 @@ wait_for "acme-dns" "curl -s -o /dev/null http://127.0.0.1:18081/health"
 
 step "Starting EasyCert core"
 mkdir -p "$WORK/core"
+head -c 48 /dev/urandom | base64 | tr -d '\n' >"$WORK/master_key"
 EasyCert__DataDirectory="$WORK/core/data" \
+EasyCert__MasterKeyFile="$WORK/master_key" \
 EasyCert__ApiTokenFile="$WORK/core/api-token" \
 EasyCert__AdminPort=18080 \
 EasyCert__AgentEndpoint__Port=18443 \
@@ -108,6 +110,9 @@ EasyCert__Renewal__CheckIntervalMinutes=1 \
 EasyCert__AcmeExtraTrustedRootsFile="$PEBBLE_TEST_DIR/certs/pebble.minica.pem" \
 start core dotnet "$CORE_DLL"
 wait_for "core" "curl -sf http://127.0.0.1:18080/healthz"
+# The data protection key ring is encrypted with the master key.
+ls "$WORK"/core/data/keys/key-*.xml >/dev/null
+if grep -L "<encryptedSecret" "$WORK"/core/data/keys/key-*.xml | grep -q .; then echo "Unencrypted data protection key" >&2; exit 1; fi
 TOKEN="$(cat "$WORK/core/api-token")"
 api() { local method=$1 path=$2; shift 2; curl -sf -X "$method" -H "Authorization: Bearer $TOKEN" -H "X-EasyCert-Actor: e2e" -H "Content-Type: application/json" "http://127.0.0.1:18080/api/admin$path" "$@"; }
 
@@ -183,22 +188,23 @@ if [[ "$PORTAL_UI" == auto ]]; then
   if (cd "$ROOT/tests/e2e" && node -e "require('playwright')") >/dev/null 2>&1; then PORTAL_UI=1; else PORTAL_UI=0; echo "(Playwright not installed: portal UI test skipped)"; fi
 fi
 if [[ "$PORTAL_UI" == 1 ]]; then
-  step "Portal: break-glass, invitation, passkey sign-in (virtual authenticator)"
+  step "Portal: first-run setup, passkey sign-in (virtual authenticator), break-glass"
   dotnet publish "$ROOT/src/EasyCert.Web" -c "$CONFIG" -o "$WORK/web-bin" -v q -nologo >/dev/null
-  head -c 32 /dev/urandom | base64 | tr -d '\n/+=' >"$WORK/breakglass"
   # Started from its folder so the published static assets are found.
   start web env -C "$WORK/web-bin" \
     EasyCert__DataDirectory="$WORK/web" \
+    EasyCert__MasterKeyFile="$WORK/master_key" \
     EasyCert__CoreUrl=http://127.0.0.1:18080/ \
     EasyCert__CoreApiTokenFile="$WORK/core/api-token" \
     EasyCert__HttpsPort=18444 \
     EasyCert__PublicHostname=localhost \
-    EasyCert__BreakGlass__PasswordFile="$WORK/breakglass" \
     dotnet EasyCert.Web.dll
   wait_for "portal" "curl -skf https://localhost:18444/healthz"
   SHOTS="${SCREENSHOTS:-$WORK/screenshots}"
-  (cd "$ROOT/tests/e2e" && EXPECT_CERTIFICATE=1 node portal-ui.cjs https://localhost:18444/ "$WORK/breakglass" "$SHOTS")
-  api GET /audit | jq -e 'map(.action) | index("security.break-glass-login") != null' >/dev/null
+  (cd "$ROOT/tests/e2e" && EXPECT_CERTIFICATE=1 node portal-ui.cjs https://localhost:18444/ "$WORK/web.log" "$SHOTS")
+  for action in security.first-run-setup security.break-glass-login security.break-glass-password-changed; do
+    api GET /audit | jq -e --arg a "$action" 'map(.action) | index($a) != null' >/dev/null || { echo "Missing audit entry $action" >&2; exit 1; }
+  done
   echo "Screenshots in $SHOTS"
 fi
 

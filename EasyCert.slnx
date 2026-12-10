@@ -3,6 +3,7 @@
     <Project Path="src/EasyCert.Crypto/EasyCert.Crypto.csproj" />
     <Project Path="src/EasyCert.Acme/EasyCert.Acme.csproj" />
     <Project Path="src/EasyCert.Contracts/EasyCert.Contracts.csproj" />
+    <Project Path="src/EasyCert.Hosting/EasyCert.Hosting.csproj" />
     <Project Path="src/EasyCert.Core/EasyCert.Core.csproj" />
     <Project Path="src/EasyCert.Agent/EasyCert.Agent.csproj" />
     <Project Path="src/EasyCert.Web/EasyCert.Web.csproj" />

@@ -6,27 +6,33 @@
 - A public IPv4 address reaching the host on **UDP and TCP 53** (only acme-dns). The portal (443) and the
   agent API (8443) should be reachable only from your internal networks.
 - Access to the DNS zones of the names you want certificates for, to create one CNAME per name, once.
-- An SMTP server for alerts (optional but recommended).
+- An SMTP server for alerts (optional but recommended), set up in the portal.
 
 ## 1. Configure
 
 ```bash
 cd deploy
 ./setup.sh            # first run: creates .env from .env.example
-$EDITOR .env          # set at least EASYCERT_HOSTNAME, ACMEDNS_ZONE, ACMEDNS_PUBLIC_IP, ALERT_RECIPIENTS, SMTP_*
-./setup.sh            # second run: secrets + acme-dns configuration
+$EDITOR .env          # set EASYCERT_HOSTNAME, ACMEDNS_ZONE, ACMEDNS_PUBLIC_IP (and the networks, if needed)
+./setup.sh            # second run: master key + acme-dns configuration
 ```
+
+`.env` holds only what the containers need before the portal exists: host name, published addresses and the
+acme-dns zone. E-mail alerts, certificate authorities, domains and users are configured in the portal.
 
 `setup.sh` creates:
 
-- `deploy/secrets/breakglass_password`: the emergency password (random, 44 characters). Store it in your
-  password vault. To change it, replace the file and restart `web`.
-- `deploy/secrets/smtp_password`: put the SMTP password here, if your server needs one.
+- `deploy/secrets/master_key`: the **master key** (random, 64 characters). It encrypts the keys that protect
+  everything EasyCert stores: certificate private keys, ACME account keys, acme-dns credentials, the SMTP
+  password. **Copy it to your password vault now**: a backup cannot be restored without it, and it is not in
+  the backups. Never change it on a running installation: the stored secrets could no longer be read.
 - `deploy/data/acme-dns/config.cfg`: generated from `deploy/acme-dns/config.cfg.template`.
 
 ## 2. Delegate the acme-dns zone
 
-Pick a zone that acme-dns will own, such as `acme.example.com`, and add to the parent zone `example.com`:
+Pick a zone that acme-dns will own, such as `acme.example.com`, and add to the parent zone `example.com`.
+This zone is set up once: it serves the validations of **every** domain you add in the portal, in any DNS
+zone and at any provider, because each name only gets a CNAME pointing into it.
 
 ```
 acme.example.com.   NS  acme.example.com.
@@ -50,15 +56,36 @@ docker compose ps             # core and web become "healthy"
 To use the released images instead of building, set in `.env`:
 `EASYCERT_IMAGE_PREFIX=ghcr.io/<owner>/easycert` and `EASYCERT_VERSION=<version>`.
 
-## 4. First sign-in
+## 4. First-run setup
 
 1. Make sure `EASYCERT_HOSTNAME` resolves to the host on your network.
-2. Open `https://<EASYCERT_HOSTNAME>/Account/BreakGlass` (the certificate is self-signed for now), sign in
-   as `breakglass` with the password from `deploy/secrets/breakglass_password`. This sends an alert e-mail.
-3. **Users → Invite**: create your account as Administrator and open the invitation link. Create your passkey
-   (Windows Hello, Touch ID, Android/iOS, or a FIDO2 security key). Sign out of the break-glass session.
-4. Add a second passkey (for example a security key) under **Passkeys**, and invite at least one other
+2. Read the one-time setup code from the portal's log:
+
+   ```bash
+   docker compose logs web | grep "setup code"
+   ```
+
+   It is valid for one hour and five attempts; `docker compose restart web` prints a new one. Asking for it
+   proves you run the server: someone who can only reach the portal over the network cannot do the setup.
+3. Open `https://<EASYCERT_HOSTNAME>/setup` (the certificate is self-signed for now), type the code and your
+   user name. EasyCert creates you as Administrator and shows, **once**, the password of the `breakglass`
+   emergency account: store it in your password vault.
+4. **Continue: create my passkey** (Windows Hello, Touch ID, Android/iOS, or a FIDO2 security key). The setup
+   is complete when the passkey exists; from then on `/setup` is closed and no code is printed.
+5. Add a second passkey (for example a security key) under **Passkeys**, and invite at least one other
    administrator, so that losing one device never needs the break-glass account.
+6. **E-mail alerts**: enter the recipients and your SMTP server, then *Send a test message*. The dashboard
+   lists the remaining first steps until they are done.
+
+### The break-glass account
+
+`breakglass` signs in with a password at `https://<EASYCERT_HOSTNAME>/Account/BreakGlass`, for when no passkey
+works. Every use is mailed to the alert recipients. An administrator can generate a new password from
+**Users** (shown once; the old one stops working and its sessions end).
+
+If you prefer to keep the password in a file instead (for example from your secrets manager), mount it as a
+Docker secret and set `EasyCert__BreakGlass__PasswordFile` on `web`: a file with at least 20 characters takes
+precedence over the generated password, and the portal can no longer change it.
 
 ## 5. Certificates
 
@@ -89,18 +116,19 @@ restart) and keeps it renewed. You can instead mount your own PEM files and set
 
 ## Settings reference
 
-Settings are environment variables in `docker-compose.yml` (`EasyCert__Section__Key`). The most useful:
+Advanced settings are environment variables in `docker-compose.yml` (`EasyCert__Section__Key`). The most
+useful:
 
 | Variable | Default | |
 |---|---|---|
 | `EasyCert__Renewal__CheckIntervalMinutes` (core) | 15 | How often renewals are evaluated |
-| `EasyCert__Alerts__ExpiryWarningDays__0..n` (core) | 21, 14, 7, 3, 1 | Expiry warning thresholds |
-| `EasyCert__Alerts__AgentOfflineMinutes` (core) | 60 | Agent offline alert |
 | `EasyCert__AgentEndpoint__PollSeconds` (core) | 60 | Agent check-in interval |
 | `EasyCert__AcmeDns__CheckNameServers__0..n` (core) | system resolver | Resolvers for the delegation check |
 | `EasyCert__AllowedNetworks__0` (web) | private ranges | Networks allowed to reach the portal (comma separated) |
 | `EasyCert__TrustedProxies__0..n` (web) | none | Reverse proxies whose `X-Forwarded-For` is trusted |
 | `EasyCert__BreakGlass__SessionMinutes` (web) | 60 | Break-glass session length |
+| `EasyCert__BreakGlass__PasswordFile` (web) | none | Break-glass password from a file, see above |
+| `EasyCert__MasterKeyFile` (core, web) | `/run/secrets/master_key` | Master key; without it the keys are stored unencrypted (a warning is logged) |
 
 ## Backups
 
@@ -114,7 +142,10 @@ done
 docker compose start
 ```
 
-The backups contain encrypted private keys **and** the keys that decrypt them: protect them like a key vault.
+The backups contain the encrypted private keys and the key ring, itself encrypted with the master key, which is
+**not** in the volumes. Keep `deploy/secrets/master_key` in your password vault, separately from the backups: a
+stolen backup is useless without it, and a restore needs it. To restore, put the same master key in
+`deploy/secrets/master_key`, unpack the volumes and start the stack.
 
 ## Upgrades
 
@@ -134,4 +165,6 @@ signed agent (release images do).
 | Validation fails | From outside: `dig TXT _acme-challenge.<name>` must reach acme-dns (port 53 open, NS delegation correct). |
 | Agent cannot enroll | Fingerprint copied exactly; port 8443 reachable; the agent's clock is correct. |
 | Portal answers 403 | The client network is not in `AllowedNetworks`; behind a proxy, set `TrustedProxies`. |
-| No e-mails | `docker compose logs core` shows SMTP errors; check `SMTP_*` and `secrets/smtp_password`. |
+| No e-mails | **E-mail alerts → Send a test message** shows the SMTP server's answer; `docker compose logs core` has the details. |
+| Setup code lost or expired | `docker compose restart web`, then `docker compose logs web \| grep "setup code"`. |
+| "encrypted with another master key" at start | `deploy/secrets/master_key` is not the key this installation was created with: restore the original. |

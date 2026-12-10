@@ -52,16 +52,17 @@ Requirements: a Linux host with Docker, a public IP for DNS (UDP/TCP 53), and a 
 
 ```bash
 git clone <this repository> easycert && cd easycert/deploy
-./setup.sh                 # creates .env: edit it (host name, acme-dns zone, public IP, SMTP)
-./setup.sh                 # generates secrets and the acme-dns configuration
+./setup.sh                 # creates .env: edit it (host name, acme-dns zone, public IP)
+./setup.sh                 # generates the master key (store it in your vault) and the acme-dns configuration
 docker compose up -d       # builds the images locally, or set EASYCERT_IMAGE_PREFIX to the released ones
 ```
 
 1. In your parent DNS zone delegate the acme-dns zone (`acme.example.com NS` + `A`), see
    [docs/installation.md](docs/installation.md).
-2. Open `https://<EASYCERT_HOSTNAME>/Account/BreakGlass`, sign in with the break-glass password from
-   `deploy/secrets/breakglass_password`, and invite yourself from **Users**. Open the invitation link and
-   create your passkey. From now on use the passkey.
+2. Read the setup code with `docker compose logs web | grep "setup code"`, open
+   `https://<EASYCERT_HOSTNAME>/setup` and create your administrator account. Store the break-glass password it
+   shows once, then create your passkey. From now on use the passkey.
+   **E-mail alerts**: set the recipients and the SMTP server, and send a test message.
 3. **Certificate authorities**: add Let's Encrypt (or your CA with EAB).
 4. **Domains**: add each name and create the CNAME record the portal shows.
 5. **Servers**: create an enrollment token, install the agent ([docs/agent.md](docs/agent.md)), approve it.
@@ -71,7 +72,7 @@ docker compose up -d       # builds the images locally, or set EASYCERT_IMAGE_PR
 
 | | |
 |---|---|
-| [Installation and operations](docs/installation.md) | DNS delegation, first sign-in, portal certificate, backups, upgrades |
+| [Installation and operations](docs/installation.md) | DNS delegation, first-run setup, portal certificate, backups, upgrades |
 | [Agent](docs/agent.md) | Installing on Windows/Linux, actions for IIS, Tomcat, cert store and folders |
 | [Architecture](docs/architecture.md) | Components, protocols, data |
 | [Security](docs/security.md) | Threat model, cryptography, post-quantum |

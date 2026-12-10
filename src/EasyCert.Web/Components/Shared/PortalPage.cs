@@ -58,8 +58,8 @@ public abstract class PortalPage : ComponentBase
         }
     }
 
-    /// <summary>Runs a change (Admin only), shows the outcome and reloads the page data.</summary>
-    protected async Task<bool> ActAsync(Func<Task> action, string? success = null)
+    /// <summary>Runs a change (Admin only), shows the outcome and reloads the page data (unless told not to).</summary>
+    protected async Task<bool> ActAsync(Func<Task> action, string? success = null, bool reload = true)
     {
         if (!IsAdmin)
         {
@@ -74,7 +74,11 @@ public abstract class PortalPage : ComponentBase
         {
             await action();
             Notice = success;
-            await ReloadAsync();
+            if (reload)
+            {
+                await ReloadAsync();
+            }
+
             return true;
         }
         catch (CoreApiException ex)

@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\EasyCert.Contracts\EasyCert.Contracts.csproj" />
+    <ProjectReference Include="..\EasyCert.Hosting\EasyCert.Hosting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />

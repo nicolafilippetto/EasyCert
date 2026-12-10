@@ -16,5 +16,6 @@
     <ProjectReference Include="..\..\src\EasyCert.Core\EasyCert.Core.csproj" />
     <ProjectReference Include="..\..\src\EasyCert.Agent\EasyCert.Agent.csproj" />
     <ProjectReference Include="..\..\src\EasyCert.Web\EasyCert.Web.csproj" />
+    <ProjectReference Include="..\..\src\EasyCert.Hosting\EasyCert.Hosting.csproj" />
   </ItemGroup>
 </Project>

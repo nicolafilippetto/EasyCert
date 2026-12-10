@@ -1,11 +1,10 @@
 using EasyCert.Core.Data;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 namespace EasyCert.Core.Services;
 
 /// <summary>Sends centralized email alerts, at most once per <c>key</c> within <c>quietPeriod</c>.</summary>
-public sealed class AlertService(CoreDbContext db, IEmailSender email, IOptionsMonitor<CoreOptions> options, ILogger<AlertService> logger)
+public sealed class AlertService(CoreDbContext db, IEmailSender email, NotificationSettingsStore settings, ILogger<AlertService> logger)
 {
     public async Task RaiseAsync(string key, string subject, string body, TimeSpan quietPeriod, CancellationToken ct)
     {
@@ -17,15 +16,24 @@ public sealed class AlertService(CoreDbContext db, IEmailSender email, IOptionsM
         }
 
         logger.LogWarning("ALERT {Subject}", subject);
-        try
+        var current = await settings.GetAsync(ct);
+        if (!current.Smtp.IsConfigured || current.Recipients.Count == 0)
         {
-            await email.SendAsync(options.CurrentValue.Alerts.EffectiveRecipients, "[EasyCert] " + subject, body + "\n\n-- \nEasyCert", ct);
+            // Recorded anyway, so the log is not flooded with the same alert at every pass.
+            logger.LogWarning("E-mail alerts are not configured (portal: Settings): alert not mailed.");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        else
         {
-            // Do not record the alert as sent, so it is retried on the next pass.
-            logger.LogError(ex, "Could not send alert email {Subject}", subject);
-            return;
+            try
+            {
+                await email.SendAsync(current.Smtp, current.Recipients, "[EasyCert] " + subject, body + "\n\n-- \nEasyCert", ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Do not record the alert as sent, so it is retried on the next pass.
+                logger.LogError(ex, "Could not send alert email {Subject}", subject);
+                return;
+            }
         }
 
         if (record is null)

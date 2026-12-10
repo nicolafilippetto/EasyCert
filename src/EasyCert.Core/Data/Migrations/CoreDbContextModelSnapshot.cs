@@ -15,7 +15,7 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210180533_Initial";
+    public override string LastMigrationId => "20261210202406_NotificationSettings";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -411,6 +411,54 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("Certificates");
+            });
+
+        modelBuilder.Entity("EasyCert.Core.Data.NotificationSettings", b =>
+            {
+                b.Property<int>("Id")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("AgentOfflineMinutes")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ExpiryWarningDays")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Recipients")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SmtpFrom")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SmtpHost")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SmtpPasswordProtected")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("SmtpPort")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("SmtpSecurity")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SmtpUsername")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("UpdatedAt")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("UpdatedBy")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.ToTable("NotificationSettings");
             });
 
         modelBuilder.Entity("EasyCert.Core.Data.CertificateVersion", b =>

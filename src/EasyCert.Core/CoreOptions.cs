@@ -8,6 +8,12 @@ public sealed class CoreOptions
     public string DataDirectory { get; set; } = "/data";
 
     /// <summary>
+    /// File with the master key that encrypts the data protection key ring (a Docker secret created by
+    /// setup.sh). Without it the key ring is stored unencrypted next to the database.
+    /// </summary>
+    public string? MasterKeyFile { get; set; }
+
+    /// <summary>
     /// File holding the bearer token the portal uses to call the admin API. Created with a random
     /// value at first start if missing; mount the same file read-only into the web container.
     /// </summary>
@@ -71,6 +77,7 @@ public sealed class RenewalOptions
     public int MaxRetryHours { get; set; } = 12;
 }
 
+/// <summary>Initial alert settings; once saved in the portal (Settings), those apply instead.</summary>
 public sealed class AlertOptions
 {
     /// <summary>Alert recipients. Each entry may also hold several addresses separated by commas.</summary>
@@ -81,7 +88,6 @@ public sealed class AlertOptions
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    /// <summary>Send an expiry warning when a certificate crosses each of these thresholds.</summary>
     /// <summary>Days before expiry at which a warning is mailed. Empty = 21, 14, 7, 3, 1.</summary>
     public List<int> ExpiryWarningDays { get; set; } = [];
 

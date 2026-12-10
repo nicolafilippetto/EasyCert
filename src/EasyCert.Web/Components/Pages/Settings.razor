@@ -1,0 +1,169 @@
+@page "/settings"
+@attribute [Authorize(Policy = "Admin")]
+
+<PageTitle>E-mail alerts · EasyCert</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>E-mail alerts</h1>
+        <p>Who is told about certificates close to expiry, failed renewals or installations, servers that stop reporting and break-glass sign-ins, and through which mail server.</p>
+    </div>
+</div>
+<Messages Error="@Error" Notice="@Notice" />
+
+@if (form is null)
+{
+    <div class="card"><p class="muted">Loading…</p></div>
+}
+else
+{
+    <EditForm Model="form" OnValidSubmit="Save">
+        <div class="card">
+            <h3>Recipients</h3>
+            <div class="field">
+                <label>Addresses</label>
+                <InputTextArea @bind-Value="form.Recipients" rows="3" placeholder="pki-team@example.com, oncall@example.com" />
+                <div class="hint">One per line, or separated by commas.</div>
+            </div>
+            <div class="grid two">
+                <div class="field">
+                    <label>Warn before expiry (days)</label>
+                    <InputText @bind-Value="form.ExpiryWarningDays" placeholder="21, 14, 7, 3, 1" />
+                    <div class="hint">One message as each threshold is crossed. Renewal normally happens long before.</div>
+                </div>
+                <div class="field">
+                    <label>Server offline after (minutes)</label>
+                    <InputNumber @bind-Value="form.AgentOfflineMinutes" min="5" max="10080" />
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>Mail server (SMTP)</h3>
+            <div class="grid two">
+                <div class="field"><label>Server</label><InputText @bind-Value="form.SmtpHost" placeholder="smtp.example.com" /><div class="hint">Leave empty to turn e-mail alerts off.</div></div>
+                <div class="field"><label>Port</label><InputNumber @bind-Value="form.SmtpPort" min="1" max="65535" /></div>
+                <div class="field">
+                    <label>Security</label>
+                    <InputSelect @bind-Value="form.SmtpSecurity">
+                        <option value="StartTls">STARTTLS (usually port 587)</option>
+                        <option value="SslOnConnect">TLS (usually port 465)</option>
+                        <option value="None">None: only for a relay on a trusted network</option>
+                    </InputSelect>
+                </div>
+                <div class="field"><label>Sender address</label><InputText @bind-Value="form.SmtpFrom" placeholder="easycert@example.com" /></div>
+                <div class="field"><label>User name (optional)</label><InputText @bind-Value="form.SmtpUsername" autocomplete="off" /></div>
+                <div class="field">
+                    <label>Password</label>
+                    <InputText type="password" @bind-Value="form.SmtpPassword" autocomplete="new-password" placeholder="@(current?.SmtpPasswordSet == true ? "•••••••• (unchanged)" : "")" />
+                    @if (current?.SmtpPasswordSet == true)
+                    {
+                        <label class="checkbox"><InputCheckbox @bind-Value="form.ClearSmtpPassword" /> Remove the stored password</label>
+                    }
+                    <div class="hint">Encrypted at rest. It is never shown again.</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>Save and test</h3>
+            <div class="btn-row">
+                <button class="btn primary" type="submit" disabled="@Busy">@(Busy ? "Saving…" : "Save")</button>
+                <InputText @bind-Value="form.TestTo" placeholder="Test recipient (default: the recipients above)" style="min-width:22rem" />
+                <button class="btn" type="button" disabled="@Busy" @onclick="Test">Send a test message</button>
+            </div>
+            <div class="hint" style="margin-top:.5rem">The test uses the values on this page, even before you save them.</div>
+            @if (current?.UpdatedAt is { } at)
+            {
+                <p class="small muted" style="margin-top:.75rem">Last changed by @current.UpdatedBy <Time Value="at" />.</p>
+            }
+            else
+            {
+                <p class="small muted" style="margin-top:.75rem">Not saved here yet: the values above come from the server configuration.</p>
+            }
+        </div>
+    </EditForm>
+}
+
+@code {
+    private NotificationSettingsDto? current;
+    private FormModel? form;
+
+    protected override async Task LoadAsync()
+    {
+        current = await Core.NotificationSettingsAsync();
+        var testTo = form?.TestTo;
+        form = new FormModel
+        {
+            Recipients = string.Join("\n", current.Recipients),
+            ExpiryWarningDays = string.Join(", ", current.ExpiryWarningDays),
+            AgentOfflineMinutes = current.AgentOfflineMinutes,
+            SmtpHost = current.SmtpHost,
+            SmtpPort = current.SmtpPort,
+            SmtpSecurity = current.SmtpSecurity,
+            SmtpUsername = current.SmtpUsername,
+            SmtpFrom = current.SmtpFrom,
+            TestTo = testTo,
+        };
+    }
+
+    private UpdateNotificationSettingsRequest? Request()
+    {
+        var f = form!;
+        var days = new List<int>();
+        foreach (var part in (f.ExpiryWarningDays ?? "").Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!int.TryParse(part, out var d))
+            {
+                Error = $"\"{part}\" is not a number of days.";
+                return null;
+            }
+
+            days.Add(d);
+        }
+
+        return new UpdateNotificationSettingsRequest(
+            [f.Recipients ?? ""], days, f.AgentOfflineMinutes, f.SmtpHost, f.SmtpPort, f.SmtpSecurity,
+            f.SmtpUsername, string.IsNullOrEmpty(f.SmtpPassword) ? null : f.SmtpPassword, f.ClearSmtpPassword, f.SmtpFrom ?? "");
+    }
+
+    private async Task Save()
+    {
+        if (Request() is { } r)
+        {
+            await ActAsync(() => Core.UpdateNotificationSettingsAsync(r), "Saved.");
+        }
+    }
+
+    private async Task Test()
+    {
+        if (Request() is not { } r)
+        {
+            return;
+        }
+
+        TestEmailResult? result = null;
+        var to = form!.TestTo?.Trim() ?? "";
+        // No reload: the values typed but not saved yet stay on the page.
+        if (await ActAsync(async () => result = await Core.TestEmailAsync(new TestEmailRequest(r, to)), reload: false))
+        {
+            Notice = result!.Success ? "Test message: " + result.Message : null;
+            Error = result.Success ? null : "Test message not sent: " + result.Message;
+        }
+    }
+
+    private sealed class FormModel
+    {
+        public string? Recipients { get; set; }
+        public string? ExpiryWarningDays { get; set; }
+        public int AgentOfflineMinutes { get; set; }
+        public string? SmtpHost { get; set; }
+        public int SmtpPort { get; set; }
+        public string SmtpSecurity { get; set; } = "StartTls";
+        public string? SmtpUsername { get; set; }
+        public string? SmtpPassword { get; set; }
+        public bool ClearSmtpPassword { get; set; }
+        public string? SmtpFrom { get; set; }
+        public string? TestTo { get; set; }
+    }
+}

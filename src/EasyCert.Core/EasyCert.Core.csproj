@@ -7,6 +7,7 @@
     <ProjectReference Include="..\EasyCert.Crypto\EasyCert.Crypto.csproj" />
     <ProjectReference Include="..\EasyCert.Acme\EasyCert.Acme.csproj" />
     <ProjectReference Include="..\EasyCert.Contracts\EasyCert.Contracts.csproj" />
+    <ProjectReference Include="..\EasyCert.Hosting\EasyCert.Hosting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="MailKit" />

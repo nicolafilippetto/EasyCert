@@ -7,6 +7,7 @@
 | `src/EasyCert.Crypto` | Key algorithms (pluggable), CSR, PEM/PKCS#12 conversions |
 | `src/EasyCert.Acme` | RFC 8555 ACME client, EAB, acme-dns client, CNAME delegation checker |
 | `src/EasyCert.Contracts` | DTOs shared by core, portal and agent |
+| `src/EasyCert.Hosting` | Shared by core and portal: Data Protection with the master key |
 | `src/EasyCert.Core` | Core service (minimal APIs, EF Core + SQLite, workers) |
 | `src/EasyCert.Web` | Portal (Blazor, ASP.NET Core Identity with passkeys) |
 | `src/EasyCert.Agent` | Agent (worker service, installers) |

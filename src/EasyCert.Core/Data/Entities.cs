@@ -164,3 +164,28 @@ public sealed class AlertRecord
     public string Key { get; set; } = "";
     public DateTimeOffset SentAt { get; set; }
 }
+
+/// <summary>
+/// E-mail alert settings edited in the portal (a single row, Id 1). Until they are saved there, the
+/// values from the configuration (EasyCert__Alerts__*) apply.
+/// </summary>
+public sealed class NotificationSettings
+{
+    /// <summary>There is a single row, with this id.</summary>
+    public const int SingletonId = 1;
+
+    public int Id { get; set; } = SingletonId;
+    public List<string> Recipients { get; set; } = [];
+    public string ExpiryWarningDays { get; set; } = "";
+    public int AgentOfflineMinutes { get; set; }
+    public string? SmtpHost { get; set; }
+    public int SmtpPort { get; set; }
+    public string SmtpSecurity { get; set; } = "";
+    public string? SmtpUsername { get; set; }
+
+    /// <summary>Protected with the data protection key ring.</summary>
+    public string? SmtpPasswordProtected { get; set; }
+    public string SmtpFrom { get; set; } = "";
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedBy { get; set; } = "";
+}

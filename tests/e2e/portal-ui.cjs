@@ -1,57 +1,66 @@
 // Portal UI test with Playwright and a virtual WebAuthn authenticator:
-// break-glass sign-in -> invite an administrator -> create a passkey from the invitation ->
-// sign out -> sign in with the passkey -> the invitation cannot be reused -> visit every page.
-// Usage: node portal-ui.cjs <portal-url> <break-glass-password-file> <screenshot-dir>
+// first-run setup with the code from the portal's log -> create the first administrator's passkey ->
+// sign out -> sign in with the passkey -> the invitation cannot be reused -> break-glass sign-in with
+// the password the setup showed -> a new break-glass password from the Users page -> visit every page.
+// Usage: node portal-ui.cjs <portal-url> <portal-log-file> <screenshot-dir>
 // With EXPECT_CERTIFICATE=1 the certificate detail page must be reachable from the list.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
-const [base, passwordFile, shots] = process.argv.slice(2);
+const [base, logFile, shots] = process.argv.slice(2);
 const expect = (cond, what) => { if (!cond) { throw new Error(`Expectation failed: ${what}`); } };
+const context = () => browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } });
+let browser;
+
+async function breakGlassSignIn(page, password) {
+  await page.goto(base + 'Account/BreakGlass');
+  await page.fill('#bg-user', 'breakglass');
+  await page.fill('#bg-pass', password);
+  await page.click('button[type=submit]');
+}
 
 (async () => {
   fs.mkdirSync(shots, { recursive: true });
-  const browser = await chromium.launch();
+  browser = await chromium.launch();
   const failures = [];
   const watch = (page, label) => {
     page.on('pageerror', e => failures.push(`${label}: ${e.message}`));
     page.on('console', m => { if (m.type() === 'error') { failures.push(`${label} console: ${m.text()}`); } });
   };
 
-  // Break-glass administrator.
-  const admin = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } });
-  const page = await admin.newPage();
-  watch(page, 'break-glass');
-  await page.goto(base);
-  await page.waitForURL(/Account\/Login/);
-  await page.screenshot({ path: `${shots}/login.png` });
-  await page.goto(base + 'Account/BreakGlass');
-  await page.fill('#bg-user', 'breakglass');
-  await page.fill('#bg-pass', 'wrong-password-wrong-password');
-  await page.click('button[type=submit]');
-  await page.waitForSelector('text=Invalid credentials');
-  await page.fill('#bg-user', 'breakglass');
-  await page.fill('#bg-pass', fs.readFileSync(passwordFile, 'utf8').trim());
-  await page.click('button[type=submit]');
-  await page.waitForURL(base);
-  await page.waitForSelector('h1:has-text("Dashboard")');
-
-  await page.goto(base + 'users');
-  await page.waitForSelector('text=Invite a user');
-  await page.waitForTimeout(500);
-  await page.fill('input[autocomplete=off]', 'alice');
-  await page.click('button:has-text("Create invitation")');
-  const link = (await (await page.waitForSelector('.alert.warn code')).textContent()).trim();
-  expect(link.includes('/Account/Invite?token='), 'invitation link');
-
-  // The invited user, with a platform authenticator.
-  const user = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } });
+  // First run: the login page points to the setup, which needs the code from the log.
+  const user = await context();
   const p = await user.newPage();
   watch(p, 'alice');
+  await p.goto(base);
+  await p.waitForURL(/Account\/Login/);
+  await p.waitForSelector('a:has-text("first-run setup")');
+  await p.screenshot({ path: `${shots}/login.png` });
+  const code = (fs.readFileSync(logFile, 'utf8').match(/setup code ([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})/) || [])[1];
+  expect(code, 'setup code in the portal log');
+  await p.click('a:has-text("first-run setup")');
+  await p.waitForSelector('h1:has-text("Welcome")');
+  await p.screenshot({ path: `${shots}/setup.png` });
+  await p.fill('#setup-code', 'AAAA-AAAA-AAAA');
+  await p.fill('#setup-user', 'alice');
+  await p.click('button:has-text("Create administrator")');
+  await p.waitForSelector('text=Wrong setup code');
+  await p.fill('#setup-code', code.toLowerCase());
+  await p.fill('#setup-user', 'alice');
+  await p.fill('#setup-name', 'Alice Example');
+  await p.click('button:has-text("Create administrator")');
+  const breakGlassPassword = (await (await p.waitForSelector('#breakglass-password')).textContent()).trim();
+  expect(/^([A-Za-z2-9]{5}-){4}[A-Za-z2-9]{5}$/.test(breakGlassPassword), 'break-glass password shown once');
+  await p.screenshot({ path: `${shots}/setup-done.png` });
+  const link = await p.getAttribute('#continue', 'href');
+  expect(link.includes('/Account/Invite?token='), 'invitation link');
+  console.log('first-run setup done');
+
+  // The first administrator, with a platform authenticator.
   const cdp = await user.newCDPSession(p);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
-  await p.goto(link);
+  await p.click('#continue');
   await p.click('button:has-text("Create my passkey")');
   await p.waitForURL(base, { timeout: 20000 });
   await p.waitForSelector('h1:has-text("Dashboard")');
@@ -68,16 +77,51 @@ const expect = (cond, what) => { if (!cond) { throw new Error(`Expectation faile
   await p.waitForURL(base, { timeout: 20000 });
   console.log('signed in with the passkey');
 
+  // The setup is over: no banner, no second setup.
+  const after = await user.newPage();
+  await after.goto(base + 'setup');
+  expect((await after.textContent('h1')).includes('is set up'), 'setup closed');
+  await after.close();
+
   const reuse = await user.newPage();
   await reuse.goto(link);
   expect((await reuse.textContent('h1')).includes('not valid'), 'invitation is single use');
   await reuse.close();
 
+  // Break-glass with the password from the setup (a wrong one first).
+  const emergency = await context();
+  const bg = await emergency.newPage();
+  watch(bg, 'break-glass');
+  await breakGlassSignIn(bg, 'wrong-password-wrong-password');
+  await bg.waitForSelector('text=Invalid credentials');
+  await breakGlassSignIn(bg, breakGlassPassword);
+  await bg.waitForURL(base);
+  await bg.waitForSelector('h1:has-text("Dashboard")');
+  console.log('break-glass sign-in');
+
+  // A new break-glass password from the Users page ends that session and replaces the old password.
+  await p.goto(base + 'users');
+  await p.waitForSelector('button:has-text("New password")');
+  await p.waitForTimeout(500);
+  await p.click('button:has-text("New password")');
+  await p.click('button:has-text("Confirm: replace the password")');
+  const newPassword = (await (await p.waitForSelector('#breakglass-password')).textContent()).trim();
+  expect(newPassword !== breakGlassPassword, 'new break-glass password');
+  await emergency.close();
+  const emergency2 = await context();
+  const bg2 = await emergency2.newPage();
+  await breakGlassSignIn(bg2, breakGlassPassword);
+  await bg2.waitForSelector('text=Invalid credentials');
+  await breakGlassSignIn(bg2, newPassword);
+  await bg2.waitForURL(base);
+  await emergency2.close();
+  console.log('break-glass password replaced');
+
   await p.goto(base);
   await p.waitForSelector('.kpi');
   await p.waitForTimeout(1000);
   await p.screenshot({ path: `${shots}/dashboard.png`, fullPage: true });
-  for (const path of ['certificates', 'agents', 'domains', 'ca-accounts', 'users', 'audit', 'Account/Passkeys']) {
+  for (const path of ['certificates', 'agents', 'domains', 'ca-accounts', 'users', 'settings', 'audit', 'Account/Passkeys']) {
     await p.goto(base + path);
     await p.waitForSelector('h1');
     await p.waitForTimeout(800);

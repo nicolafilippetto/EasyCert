@@ -2,6 +2,8 @@
 @inject SignInManager<PortalUser> SignInManager
 @inject UserManager<PortalUser> UserManager
 @inject Invitations Invitations
+@inject FirstRunSetup SetupState
+@inject WebDbContext Db
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<Invite> Logger
 
@@ -72,6 +74,7 @@ else
         }
 
         await Invitations.CompleteAsync(user);
+        await SetupState.RefreshAsync(Db);
         await UserManager.UpdateSecurityStampAsync(user);
         await SignInManager.SignInWithClaimsAsync(user, isPersistent: false, [new System.Security.Claims.Claim("amr", "pop")]);
         Logger.LogInformation("{User} registered a passkey from an invitation", user.UserName);

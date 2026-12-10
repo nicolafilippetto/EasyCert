@@ -1,0 +1,158 @@
+@page "/setup"
+@using System.Text.RegularExpressions
+@inject FirstRunSetup SetupState
+@inject UserManager<PortalUser> UserManager
+@inject EasyCert.Web.Services.BreakGlass BreakGlassAccount
+@inject Invitations Invitations
+@inject CoreApiClient Core
+@inject NavigationManager Nav
+@inject ILogger<Setup> Logger
+
+<PageTitle>Set up EasyCert</PageTitle>
+
+@if (result is not null)
+{
+    <h1>Administrator created</h1>
+    <p class="lead"><strong>@result.UserName</strong> is an administrator. Two steps left.</p>
+
+    @if (result.BreakGlassPassword is not null)
+    {
+        <h3>1. Save the break-glass password</h3>
+        <p class="small">For emergencies, when no passkey works. Store it in your password vault now: <strong>it is not shown again</strong>
+            (an administrator can generate a new one from the Users page).</p>
+        <div class="field">
+            <label>User name</label>
+            <div class="codebox"><code>@BreakGlassAccount.UserName</code></div>
+        </div>
+        <div class="field">
+            <label>Password</label>
+            <div class="codebox"><code id="breakglass-password">@result.BreakGlassPassword</code><button type="button" class="btn small" data-copy="@result.BreakGlassPassword">Copy</button></div>
+        </div>
+    }
+    else
+    {
+        <h3>1. Break-glass account</h3>
+        <p class="small">Its password is the one in the secret file configured on the server.</p>
+    }
+
+    <h3>2. Create your passkey</h3>
+    <p class="small">EasyCert has no passwords for people: you sign in with Windows Hello, Touch ID, your phone or a security key.</p>
+    <a class="btn primary block" id="continue" href="@result.InviteUrl">🔑 Continue: create my passkey</a>
+    <p class="small muted" style="margin-top:.75rem">This link works once and expires in @((int)Invitations.Lifetime.TotalHours) hours.</p>
+}
+else if (!SetupState.Needed)
+{
+    <h1>EasyCert is set up</h1>
+    <p class="muted">An administrator already signs in with a passkey.</p>
+    <a class="btn primary block" href="Account/Login">Sign in</a>
+}
+else if (!SetupState.CodeActive)
+{
+    <h1>Setup code expired</h1>
+    <p>The setup code was used, has expired or was typed wrong too many times.</p>
+    <p class="small">Restart the portal and read the new code in its log:</p>
+    <pre class="small">docker compose restart web
+docker compose logs web | grep "setup code"</pre>
+}
+else
+{
+    <h1>Welcome to EasyCert</h1>
+    <p class="lead">Create the first administrator. To prove you run this server, type the setup code written in the portal's log:</p>
+    <pre class="small">docker compose logs web | grep "setup code"</pre>
+    <ErrorAlert Message="@error" />
+    <EditForm Model="Input" method="post" OnValidSubmit="Create" FormName="setup">
+        <DataAnnotationsValidator />
+        <div class="field">
+            <label for="setup-code">Setup code</label>
+            <InputText @bind-Value="Input.Code" id="setup-code" autocomplete="off" placeholder="XXXX-XXXX-XXXX" />
+            <ValidationMessage For="() => Input.Code" />
+        </div>
+        <div class="field">
+            <label for="setup-user">Your user name</label>
+            <InputText @bind-Value="Input.UserName" id="setup-user" autocomplete="username" />
+            <ValidationMessage For="() => Input.UserName" />
+        </div>
+        <div class="field">
+            <label for="setup-name">Your name (optional)</label>
+            <InputText @bind-Value="Input.DisplayName" id="setup-name" autocomplete="name" />
+        </div>
+        <button type="submit" class="btn primary block">Create administrator</button>
+    </EditForm>
+}
+
+@code {
+    private string? error;
+    private SetupResult? result;
+
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+        HttpContext.Response.Headers.CacheControl = "no-store";
+    }
+
+    private async Task Create()
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var userName = Input.UserName!.Trim();
+        var user = await UserManager.FindByNameAsync(userName);
+        if (string.Equals(userName, BreakGlassAccount.UserName, StringComparison.OrdinalIgnoreCase)
+            || (user is not null && (user.IsBreakGlass || (await UserManager.GetPasskeysAsync(user)).Count > 0)))
+        {
+            error = "This user name is taken: choose another one.";
+            return;
+        }
+
+        // The code is spent as soon as it is accepted: a second visitor cannot use it.
+        if (!SetupState.TryConsume(Input.Code))
+        {
+            Logger.LogWarning("Wrong setup code from {Ip}", ip);
+            error = SetupState.CodeActive ? "Wrong setup code." : "Wrong setup code. The code is now disabled: restart the portal for a new one.";
+            return;
+        }
+
+        if (user is null)
+        {
+            user = new PortalUser { UserName = userName, DisplayName = string.IsNullOrWhiteSpace(Input.DisplayName) ? userName : Input.DisplayName.Trim() };
+            var created = await UserManager.CreateAsync(user);
+            if (!created.Succeeded)
+            {
+                error = string.Join(" ", created.Errors.Select(e => e.Description)) + " Restart the portal for a new setup code.";
+                return;
+            }
+        }
+
+        if (!await UserManager.IsInRoleAsync(user, Roles.Admin))
+        {
+            await UserManager.AddToRoleAsync(user, Roles.Admin);
+        }
+
+        var token = await Invitations.IssueAsync(user);
+        var password = BreakGlassAccount.ManagedByFile ? null : await BreakGlassAccount.ResetPasswordAsync(UserManager);
+        result = new SetupResult(user.UserName!, password, Nav.ToAbsoluteUri($"Account/Invite?token={Uri.EscapeDataString(token)}").ToString());
+        Logger.LogWarning("First-run setup: administrator {User} created from {Ip}", user.UserName, ip);
+        try
+        {
+            await Core.SecurityEventAsync(new SecurityEventRequest("first-run-setup", user.UserName!, ip, password is null ? "Administrator created by the first-run setup" : "Administrator created by the first-run setup; new break-glass password"));
+        }
+        catch (Exception ex) when (ex is CoreApiException or HttpRequestException)
+        {
+            Logger.LogWarning("Could not record the first-run setup in the activity log: {Error}", ex.Message);
+        }
+    }
+
+    private sealed record SetupResult(string UserName, string? BreakGlassPassword, string InviteUrl);
+
+    private sealed class InputModel
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Type the setup code.")]
+        public string? Code { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.RegularExpression("^[A-Za-z0-9._@-]{2,64}$", ErrorMessage = "2-64 letters, digits, dot, dash, underscore or @.")]
+        public string? UserName { get; set; }
+
+        public string? DisplayName { get; set; }
+    }
+}

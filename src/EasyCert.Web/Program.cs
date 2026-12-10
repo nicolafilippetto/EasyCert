@@ -1,12 +1,12 @@
 using System.Net;
 using EasyCert.Contracts;
+using EasyCert.Hosting;
 using EasyCert.Web;
 using EasyCert.Web.Components;
 using EasyCert.Web.Components.Account;
 using EasyCert.Web.Data;
 using EasyCert.Web.Services;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -22,9 +22,7 @@ var options = builder.Configuration.GetSection(WebOptions.Section).Get<WebOption
 builder.Services.Configure<WebOptions>(builder.Configuration.GetSection(WebOptions.Section));
 Directory.CreateDirectory(options.DataDirectory);
 
-builder.Services.AddDataProtection()
-    .SetApplicationName("EasyCert.Web")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataDirectory, "keys")));
+builder.Services.AddEasyCertDataProtection("EasyCert.Web", options.DataDirectory, options.MasterKeyFile);
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddCascadingAuthenticationState();
@@ -85,6 +83,7 @@ builder.Services.Configure<IdentityPasskeyOptions>(o =>
 });
 
 builder.Services.AddSingleton<BreakGlass>();
+builder.Services.AddSingleton<FirstRunSetup>();
 builder.Services.AddScoped<Invitations>();
 builder.Services.AddSingleton<PortalCertificate>();
 builder.Services.AddHostedService<PortalCertificateRefresher>();
@@ -117,6 +116,7 @@ builder.WebHost.ConfigureKestrel(k =>
 });
 
 var app = builder.Build();
+DataProtectionSetup.LogKeyRingProtection(app.Logger, options.DataDirectory, options.MasterKeyFile);
 
 await Bootstrap.InitializeAsync(app.Services);
 

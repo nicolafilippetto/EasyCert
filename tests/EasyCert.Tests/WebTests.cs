@@ -1,7 +1,14 @@
 using System.Net;
+using System.Security.Cryptography;
 using EasyCert.Web;
+using EasyCert.Web.Data;
 using EasyCert.Web.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -63,27 +70,225 @@ public sealed class WebTests : IDisposable
     }
 
     [Fact]
-    public void Break_glass_is_disabled_without_a_strong_password()
+    public async Task Break_glass_is_disabled_without_a_password()
     {
-        Assert.False(BreakGlassWith(null).Enabled);
-        Assert.False(BreakGlassWith("short-password").Enabled);
-        Assert.False(BreakGlassWith("short-password").Verify("breakglass", "short-password"));
+        using var portal = await TestPortal.CreateAsync();
+        var users = portal.Users;
+        Assert.False(BreakGlassWith(null).ManagedByFile);
+        Assert.False(await BreakGlassWith(null).IsEnabledAsync(users));
+        Assert.False(BreakGlassWith("short-password").ManagedByFile);
+        Assert.False(await BreakGlassWith("short-password").IsEnabledAsync(users));
+        Assert.False(await BreakGlassWith("short-password").VerifyAsync(users, "breakglass", "short-password"));
     }
 
     [Fact]
-    public void Break_glass_verifies_and_throttles()
+    public async Task Break_glass_file_password_verifies_and_throttles()
     {
+        using var portal = await TestPortal.CreateAsync();
         const string password = "a-long-enough-emergency-password";
         var bg = BreakGlassWith(password);
-        Assert.True(bg.Enabled);
-        Assert.True(bg.Verify("BreakGlass", password));
-        Assert.False(bg.Verify("someone-else", password));
+        Assert.True(bg.ManagedByFile);
+        Assert.True(await bg.IsEnabledAsync(portal.Users));
+        Assert.True(await bg.VerifyAsync(portal.Users, "BreakGlass", password));
+        Assert.False(await bg.VerifyAsync(portal.Users, "someone-else", password));
         for (var i = 0; i < 4; i++)
         {
-            Assert.False(bg.Verify("breakglass", "wrong"));
+            Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", "wrong"));
         }
 
         Assert.True(bg.IsThrottled);
-        Assert.False(bg.Verify("breakglass", password));
+        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", password));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => bg.ResetPasswordAsync(portal.Users));
+    }
+
+    [Fact]
+    public async Task Break_glass_generated_password_is_stored_only_as_a_hash()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var bg = BreakGlassWith(null);
+        await portal.AddUserAsync("breakglass", breakGlass: true);
+        Assert.False(await bg.IsEnabledAsync(portal.Users));
+
+        var first = await bg.ResetPasswordAsync(portal.Users);
+        Assert.Matches("^([A-Za-z2-9]{5}-){4}[A-Za-z2-9]{5}$", first);
+        Assert.True(await bg.IsEnabledAsync(portal.Users));
+        var stored = (await portal.Users.FindByNameAsync("breakglass"))!;
+        Assert.DoesNotContain(first, stored.PasswordHash!, StringComparison.Ordinal);
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", first));
+
+        var stamp = stored.SecurityStamp;
+        var second = await bg.ResetPasswordAsync(portal.Users);
+        Assert.NotEqual(first, second);
+        Assert.NotEqual(stamp, (await portal.Users.FindByNameAsync("breakglass"))!.SecurityStamp);
+        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", first));
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", second));
+    }
+
+    [Fact]
+    public void Generated_secrets_have_the_expected_shape()
+    {
+        Assert.Matches("^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$", FirstRunSetup.NewCode());
+        Assert.NotEqual(FirstRunSetup.NewCode(), FirstRunSetup.NewCode());
+        Assert.NotEqual(BreakGlass.Generate(), BreakGlass.Generate());
+    }
+
+    private static async Task<(FirstRunSetup Setup, string Code)> StartSetupAsync(TestPortal portal, FakeClock? clock = null)
+    {
+        var logger = new CapturingLogger<FirstRunSetup>();
+        var setup = new FirstRunSetup(logger, clock ?? new FakeClock());
+        await setup.InitializeAsync(portal.Db, "certs.example.com");
+        var line = Assert.Single(logger.Messages, m => m.Contains("setup code", StringComparison.Ordinal));
+        Assert.Contains("https://certs.example.com/setup", line, StringComparison.Ordinal);
+        var code = System.Text.RegularExpressions.Regex.Match(line, "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;
+        Assert.NotEmpty(code);
+        return (setup, code);
+    }
+
+    [Fact]
+    public async Task Setup_code_is_single_use_and_case_insensitive()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var (setup, code) = await StartSetupAsync(portal);
+        Assert.True(setup.Needed);
+        Assert.True(setup.CodeActive);
+        Assert.True(setup.TryConsume(" " + code.ToLowerInvariant().Replace("-", "", StringComparison.Ordinal) + " "));
+        Assert.False(setup.CodeActive);
+        Assert.False(setup.TryConsume(code));
+    }
+
+    [Fact]
+    public async Task Setup_code_is_disabled_after_too_many_wrong_attempts()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var (setup, code) = await StartSetupAsync(portal);
+        for (var i = 0; i < FirstRunSetup.MaxAttempts; i++)
+        {
+            Assert.False(setup.TryConsume("AAAA-AAAA-AAAA"));
+        }
+
+        Assert.False(setup.CodeActive);
+        Assert.False(setup.TryConsume(code));
+    }
+
+    [Fact]
+    public async Task Setup_code_expires()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var clock = new FakeClock();
+        var (setup, code) = await StartSetupAsync(portal, clock);
+        clock.Now += FirstRunSetup.CodeLifetime + TimeSpan.FromSeconds(1);
+        Assert.False(setup.CodeActive);
+        Assert.False(setup.TryConsume(code));
+    }
+
+    [Fact]
+    public async Task Setup_is_needed_until_an_administrator_has_a_passkey()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        Assert.True(await FirstRunSetup.IsNeededAsync(portal.Db));
+
+        // Neither the break-glass account nor a non-admin with a passkey counts.
+        var bg = await portal.AddUserAsync("breakglass", breakGlass: true, admin: true);
+        await portal.AddPasskeyAsync(bg);
+        var viewer = await portal.AddUserAsync("viewer");
+        await portal.AddPasskeyAsync(viewer);
+        var admin = await portal.AddUserAsync("alice", admin: true);
+        Assert.True(await FirstRunSetup.IsNeededAsync(portal.Db));
+
+        var (setup, _) = await StartSetupAsync(portal);
+        await portal.AddPasskeyAsync(admin);
+        Assert.False(await FirstRunSetup.IsNeededAsync(portal.Db));
+        await setup.RefreshAsync(portal.Db);
+        Assert.False(setup.Needed);
+        Assert.False(setup.CodeActive);
+
+        // Once set up, a restart logs no code.
+        var logger = new CapturingLogger<FirstRunSetup>();
+        var restarted = new FirstRunSetup(logger, new FakeClock());
+        await restarted.InitializeAsync(portal.Db, null);
+        Assert.False(restarted.Needed);
+        Assert.Empty(logger.Messages);
+    }
+
+    private sealed class FakeClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
+    }
+
+    /// <summary>The portal's identity stack on an in-memory database.</summary>
+    private sealed class TestPortal : IDisposable
+    {
+        private readonly SqliteConnection _connection;
+        private readonly ServiceProvider _services;
+        private readonly IServiceScope _scope;
+
+        private TestPortal(SqliteConnection connection, ServiceProvider services)
+        {
+            _connection = connection;
+            _services = services;
+            _scope = services.CreateScope();
+        }
+
+        public WebDbContext Db => _scope.ServiceProvider.GetRequiredService<WebDbContext>();
+
+        public UserManager<PortalUser> Users => _scope.ServiceProvider.GetRequiredService<UserManager<PortalUser>>();
+
+        public static async Task<TestPortal> CreateAsync()
+        {
+            var connection = new SqliteConnection("DataSource=:memory:");
+            await connection.OpenAsync();
+            var services = new ServiceCollection()
+                .AddLogging()
+                .AddDbContext<WebDbContext>(o => o.UseSqlite(connection));
+            services.AddIdentityCore<PortalUser>(o => o.Stores.SchemaVersion = IdentitySchemaVersions.Version3)
+                .AddRoles<IdentityRole>()
+                .AddEntityFrameworkStores<WebDbContext>();
+            var portal = new TestPortal(connection, services.BuildServiceProvider());
+            await portal.Db.Database.MigrateAsync();
+            await portal._scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>().CreateAsync(new IdentityRole(Roles.Admin));
+            return portal;
+        }
+
+        public async Task<PortalUser> AddUserAsync(string name, bool breakGlass = false, bool admin = false)
+        {
+            var user = new PortalUser { UserName = name, IsBreakGlass = breakGlass };
+            Assert.True((await Users.CreateAsync(user)).Succeeded);
+            if (admin)
+            {
+                Assert.True((await Users.AddToRoleAsync(user, Roles.Admin)).Succeeded);
+            }
+
+            return user;
+        }
+
+        public async Task AddPasskeyAsync(PortalUser user)
+        {
+            var passkey = new UserPasskeyInfo(
+                RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(77), DateTimeOffset.UtcNow, signCount: 0,
+                transports: null, isUserVerified: true, isBackupEligible: false, isBackedUp: false,
+                attestationObject: [1], clientDataJson: [1]);
+            Assert.True((await Users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded);
+        }
+
+        public void Dispose()
+        {
+            _scope.Dispose();
+            _services.Dispose();
+            _connection.Dispose();
+        }
     }
 }

@@ -161,3 +161,12 @@ svg .gridline { stroke: var(--border); }
 }
 .card > h3:first-child, .card > h2:first-child { margin-top: 0; }
 .btn-row input, .btn-row select { width: auto; flex: 1 1 240px; max-width: 420px; }
+
+/* Getting-started checklist on the dashboard */
+.getting-started { margin-bottom: 1.2rem; }
+.checklist { margin: .25rem 0 0; padding: 0; list-style: none; counter-reset: step; }
+.checklist li { counter-increment: step; display: flex; gap: .6rem; align-items: baseline; padding: .3rem 0; }
+.checklist li::before { content: counter(step); flex: none; width: 1.4rem; height: 1.4rem; line-height: 1.4rem; text-align: center; border-radius: 50%; background: var(--border); color: var(--muted); font-size: .8rem; font-weight: 600; }
+.checklist li.done { color: var(--muted); }
+.checklist li.done a { color: inherit; text-decoration: line-through; }
+.checklist li.done::before { content: "✓"; background: var(--ok-soft); color: var(--ok); }

@@ -50,6 +50,10 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
     public Task<CreatedEnrollmentToken> CreateEnrollmentTokenAsync(CreateEnrollmentTokenRequest r) => SendAsync<CreatedEnrollmentToken>(HttpMethod.Post, "enrollment-tokens", r);
     public Task DeleteEnrollmentTokenAsync(Guid id) => SendAsync(HttpMethod.Delete, $"enrollment-tokens/{id}");
 
+    public Task<NotificationSettingsDto> NotificationSettingsAsync() => GetAsync<NotificationSettingsDto>("settings/notifications");
+    public Task<NotificationSettingsDto> UpdateNotificationSettingsAsync(UpdateNotificationSettingsRequest r) => SendAsync<NotificationSettingsDto>(HttpMethod.Put, "settings/notifications", r);
+    public Task<TestEmailResult> TestEmailAsync(TestEmailRequest r) => SendAsync<TestEmailResult>(HttpMethod.Post, "settings/notifications/test", r);
+
     public Task<List<AuditEventDto>> AuditAsync(int take = 300) => GetAsync<List<AuditEventDto>>($"audit?take={take}");
 
     /// <summary>Used outside a user circuit (sign-in pages): the actor is given explicitly.</summary>
