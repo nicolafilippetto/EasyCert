@@ -36,8 +36,9 @@ updates:
       # Daily: a rebuilt .NET, Go or distroless image usually carries security fixes.
       interval: daily
     groups:
+      # Every image update in one pull request, digest updates (rebuilt images) included.
       images:
-        update-types: [minor, patch, digest]
+        patterns: ["*"]
 
   - package-ecosystem: gomod
     directory: /tests/e2e/dnsproxy
