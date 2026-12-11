@@ -21,6 +21,35 @@ async function post(url, form, signal) {
     return await response.json();
 }
 
+const base64url = (buffer) => buffer
+    ? btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    : null;
+
+// The credential as JSON (WebAuthn Level 3 format). Some browsers, and password managers that provide
+// passkeys, return a toJSON() without clientExtensionResults (or no toJSON at all), which the server
+// refuses: fill in what is missing from the credential itself.
+function credentialJson(credential) {
+    const json = typeof credential.toJSON === 'function' ? { ...credential.toJSON() } : {};
+    const r = credential.response;
+    json.id ??= credential.id;
+    json.rawId ??= base64url(credential.rawId);
+    json.type ??= credential.type ?? 'public-key';
+    json.authenticatorAttachment ??= credential.authenticatorAttachment ?? null;
+    json.clientExtensionResults ??= {};
+    const response = { ...(json.response ?? {}) };
+    response.clientDataJSON ??= base64url(r.clientDataJSON);
+    if (r.attestationObject) {
+        response.attestationObject ??= base64url(r.attestationObject);
+        response.transports ??= r.getTransports?.() ?? [];
+    } else {
+        response.authenticatorData ??= base64url(r.authenticatorData);
+        response.signature ??= base64url(r.signature);
+        response.userHandle ??= base64url(r.userHandle);
+    }
+    json.response = response;
+    return json;
+}
+
 customElements.define('passkey-submit', class extends HTMLElement {
     static formAssociated = true;
 
@@ -68,7 +97,7 @@ customElements.define('passkey-submit', class extends HTMLElement {
         const data = new FormData();
         try {
             const credential = await this.credential(conditional, this.abort.signal);
-            data.append(`${this.name}.CredentialJson`, JSON.stringify(credential));
+            data.append(`${this.name}.CredentialJson`, JSON.stringify(credentialJson(credential)));
         } catch (error) {
             if (error.name === 'AbortError' || conditional) {
                 return;
