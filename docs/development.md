@@ -139,7 +139,7 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 2. puts the packages in the core image (portal downloads, one-line Linux installation) and signs the agent
    update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`);
 3. builds the images for amd64 and arm64 with SBOM and provenance, pushes them to
-   `ghcr.io/<owner>/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
+   `ghcr.io/nicolafilippetto/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
    signs them;
 4. creates the GitHub release with the agents, manifest and `SHA256SUMS`.
 
@@ -159,8 +159,14 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 Verify a released image:
 
 ```bash
-cosign verify ghcr.io/<owner>/easycert-core:<version> \
-  --certificate-identity-regexp 'https://github.com/<owner>/<repo>/.github/workflows/release.yml@.*' \
+cosign verify ghcr.io/nicolafilippetto/easycert-core:<version> \
+  --certificate-identity-regexp 'https://github.com/nicolafilippetto/EasyCert/.github/workflows/release.yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/<owner>/easycert-core:<version> --owner <owner>
+gh attestation verify oci://ghcr.io/nicolafilippetto/easycert-core:<version> --owner nicolafilippetto
 ```
+
+Releases made while the repository was private are signed with the project key instead of keyless: verify them
+with `cosign verify --key cosign.pub ghcr.io/nicolafilippetto/easycert-core:<version>`.
+
+The images of a fork are named after the fork's owner: set `EASYCERT_IMAGE_PREFIX=ghcr.io/<owner>/easycert`
+in `.env`.
