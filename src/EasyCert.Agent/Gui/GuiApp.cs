@@ -204,6 +204,9 @@ internal static partial class GuiApp
                 Snap(new ManageForm(paths), outputDirectory, "2-manage");
                 Snap(new TargetForm("www.example.com", null, registry, []), outputDirectory, "3-target-new");
                 Snap(new TargetForm("portal.example.com", folder, registry, []), outputDirectory, "4-target-folder");
+                var options = ConfigFile.Load(paths.ConfigFile).Options;
+                Snap(new WindowForm(null, options), outputDirectory, "5-window-server");
+                Snap(new WindowForm("mail.example.com", options), outputDirectory, "6-window-certificate");
                 Directory.Delete(demo, recursive: true);
                 exitCode = 0;
             }
@@ -238,6 +241,8 @@ internal static partial class GuiApp
                 [Guid.NewGuid()] = new GrantState { CertificateName = "www.example.com", NotAfter = now.AddDays(80), Thumbprint = "A1", InstalledThumbprint = "A1", LastSuccess = true, LastAttemptAt = now.AddDays(-10) },
                 [Guid.NewGuid()] = new GrantState { CertificateName = "portal.example.com", NotAfter = now.AddDays(45), Thumbprint = "B2", LastSuccess = false, LastAttemptAt = now.AddHours(-1), LastMessage = @"Folder: C:\certs\portal (PFX): FAILED: access denied" },
                 [Guid.NewGuid()] = new GrantState { CertificateName = "mail.example.com", NotAfter = now.AddDays(60), Thumbprint = "C3" },
+                [Guid.NewGuid()] = new GrantState { CertificateName = "shop.example.com", NotAfter = now.AddDays(89), Thumbprint = "D5", InstalledThumbprint = "D4", LastSuccess = true, LastAttemptAt = now.AddDays(-60), ScheduledAt = now.Date.AddDays(1).AddHours(22) },
+                [Guid.NewGuid()] = new GrantState { CertificateName = "intranet.example.com", NotAfter = now.AddDays(300), Thumbprint = "E6" },
             },
         });
         var config = ConfigFile.Load(paths.ConfigFile);
@@ -249,6 +254,10 @@ internal static partial class GuiApp
             new TargetOptions { Type = TargetTypes.WindowsCertStore, StoreName = "WebHosting" },
         ]);
         config.SetTargets("portal.example.com", [new TargetOptions { Type = TargetTypes.Folder, Directory = @"C:\certs\portal", Format = "Pfx", PasswordFile = @"C:\certs\portal\certificate.pass" }]);
+        config.SetTargets("mail.example.com", [new TargetOptions { Type = TargetTypes.WindowsCertStore, StoreName = "My" }]);
+        config.SetTargets("shop.example.com", [new TargetOptions { Type = TargetTypes.Iis, Sites = ["Shop"] }]);
+        config.SetInstallWindow(InstallWindow.Parse("Mon-Fri 22:00-23:30"));
+        config.SetCertificateWindow("mail.example.com", useServerWindow: false, InstallWindow.Parse("Sat,Sun 01:00-06:00"));
         config.Save();
         return paths;
     }
@@ -268,6 +277,4 @@ internal static partial class GuiApp
             form.Close();
         }
     }
-
-    internal static Font HeaderFont(Font baseFont) => new(baseFont.FontFamily, baseFont.Size * 1.5f, FontStyle.Bold);
 }

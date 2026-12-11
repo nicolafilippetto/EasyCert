@@ -166,6 +166,41 @@ async function breakGlassSignIn(page, password) {
     await p.screenshot({ path: `${shots}/certificate-detail.png`, fullPage: true });
   }
 
+  // A certificate uploaded through the portal (CRT + KEY + chain), then its replace and export panels.
+  if (process.env.UPLOAD_CERT) {
+    await p.goto(base + 'certificates');
+    await p.waitForSelector('h1');
+    await p.click('button:has-text("Upload a certificate")');
+    await p.click('button.tab:has-text("Certificate + key")');
+    // The form is re-rendered by the server: wait for the certificate + key fields.
+    await p.waitForSelector('label:has-text("Private key")');
+    const inputs = p.locator('input[type=file]');
+    expect(await inputs.count() === 3, 'certificate, key and chain fields');
+    await inputs.nth(0).setInputFiles(process.env.UPLOAD_CERT);
+    await inputs.nth(1).setInputFiles(process.env.UPLOAD_KEY);
+    await inputs.nth(2).setInputFiles(process.env.UPLOAD_CHAIN);
+    await p.fill('input[placeholder="the first DNS name"]', 'portal-upload');
+    await p.click('button:has-text("Check files")');
+    await p.waitForSelector('.preview');
+    expect(await p.isVisible('text=1 intermediate certificate(s)'), 'chain recognised');
+    await p.screenshot({ path: `${shots}/certificate-upload.png`, fullPage: true });
+    await p.click('button:has-text("Add certificate")');
+    await p.waitForURL(/certificates\/[0-9a-f-]{36}$/);
+    await p.waitForSelector('text=by upload');
+    await p.click('button:has-text("Export")');
+    await p.waitForSelector('text=PFX (with key)');
+    await p.screenshot({ path: `${shots}/certificate-uploaded-export.png`, fullPage: true });
+    await p.click('button:has-text("Replace")');
+    await p.waitForSelector('text=Replace with a new certificate');
+    await p.screenshot({ path: `${shots}/certificate-uploaded-replace.png`, fullPage: true });
+
+    await p.goto(base + 'certificates');
+    await p.waitForSelector('text=portal-upload');
+    await p.waitForTimeout(500);
+    expect(await p.locator('.chip.upload').count() >= 2, 'uploaded certificates marked as such');
+    await p.screenshot({ path: `${shots}/certificates-with-uploads.png`, fullPage: true });
+  }
+
   await browser.close();
   // The antiforgery failures of a page closed mid-request are not errors of the portal.
   const real = failures.filter(f => !/ERR_ABORTED|net::ERR_/.test(f));

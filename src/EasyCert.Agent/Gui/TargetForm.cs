@@ -77,7 +77,7 @@ internal sealed class TargetForm : Form
         commandRows.Controls.Add(new Label());
         commandRows.Controls.Add(Ui.Text("Full path of the program, then its arguments. {thumbprint} and {directory} are replaced. No shell is used.", 440));
 
-        var ok = Ui.Button("OK", (_, _) => Accept());
+        var ok = Ui.Button("OK", (_, _) => Accept(), primary: true);
         var cancel = Ui.Button("Cancel", (_, _) => DialogResult = DialogResult.Cancel);
         AcceptButton = ok;
         CancelButton = cancel;

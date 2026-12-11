@@ -56,25 +56,33 @@ public sealed record EnrollResponse(Guid AgentId, string ClientCertificatePem, s
 /// A certificate the server is configured to install, with a short description of each local target
 /// (e.g. "IIS: Default Web Site"). Informational only: shown in the portal.
 /// </summary>
-public sealed record ConfiguredCertificate(string CertificateName, IReadOnlyList<string> Targets);
+/// <param name="InstallWindow">When new versions are installed, e.g. "Mon-Fri 03:00-05:00"; null = as soon as received.</param>
+public sealed record ConfiguredCertificate(string CertificateName, IReadOnlyList<string> Targets, string? InstallWindow = null);
 
-public sealed record DeploymentReport(Guid GrantId, string Thumbprint, bool Success, string Message, DateTimeOffset At);
+/// <summary>A version the agent has received and will install in its installation window.</summary>
+public sealed record ScheduledInstall(Guid GrantId, string Thumbprint, DateTimeOffset At);
+
+/// <param name="InstallNowRequestedAt">The "install now" request this attempt answered, if any (echoed from the grant).</param>
+public sealed record DeploymentReport(Guid GrantId, string Thumbprint, bool Success, string Message, DateTimeOffset At, DateTimeOffset? InstallNowRequestedAt = null);
 
 public sealed record HeartbeatRequest(
     string AgentVersion,
     string Hostname,
     string OsDescription,
     IReadOnlyList<ConfiguredCertificate> Configured,
-    IReadOnlyList<DeploymentReport> Reports);
+    IReadOnlyList<DeploymentReport> Reports,
+    IReadOnlyList<ScheduledInstall>? Scheduled = null);
 
 /// <summary>A certificate this server may receive (granted in the portal), with its current version.</summary>
+/// <param name="InstallNowRequestedAt">"Install now" from the portal: install the current version at once, outside the installation window.</param>
 public sealed record CertificateGrant(
     Guid GrantId,
     Guid CertificateId,
     string CertificateName,
     string Thumbprint,
     IReadOnlyList<string> DnsNames,
-    DateTimeOffset NotAfter);
+    DateTimeOffset NotAfter,
+    DateTimeOffset? InstallNowRequestedAt = null);
 
 public sealed record HeartbeatResponse(
     AgentState State,

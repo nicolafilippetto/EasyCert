@@ -21,9 +21,16 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Icon of the .exe (Explorer, Start menu, taskbar, Installed apps); made by tools/render-logo.cjs. -->
+    <ApplicationIcon>Gui\easycert.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net11.0-windows'">
     <Compile Remove="Gui/**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0-windows'">
+    <EmbeddedResource Include="Gui\easycert.ico" LogicalName="easycert.ico" />
+    <EmbeddedResource Include="Gui\logo-64.png" LogicalName="logo-64.png" />
+    <EmbeddedResource Include="Gui\logo-128.png" LogicalName="logo-128.png" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\EasyCert.Crypto\EasyCert.Crypto.csproj" />

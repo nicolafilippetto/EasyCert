@@ -14,7 +14,8 @@
 | `tests/EasyCert.Tests` | Unit and Pebble integration tests (xUnit v3) |
 | `tests/e2e` | End-to-end script, DNS helper, Playwright portal test |
 | `deploy/` | Dockerfiles, compose file and setup script |
-| `tools/` | Release helpers (update signing) |
+| `tools/` | Release helpers (update signing), logo rendering |
+| `assets/logo/` | The logo (SVG), source of the favicon and of the Windows icons |
 
 ## Build and test
 
@@ -50,6 +51,16 @@ cookie flags, private files, antiforgery, body size and rate limit.
 ```bash
 (cd tests/e2e && npm ci && npx playwright install chromium)
 TOOLS=/path/to/tools PEBBLE_TEST_DIR=... bash tests/e2e/run-e2e.sh
+```
+
+### Logo
+
+`assets/logo/easycert.svg` is the master. After changing it, regenerate the favicons
+(`src/EasyCert.Web/wwwroot`) and the agent's icon and images (`src/EasyCert.Agent/Gui`) with Playwright's
+Chromium (installed by `npm ci` in `tests/e2e`):
+
+```bash
+cd tests/e2e && npm ci && node ../../tools/render-logo.cjs
 ```
 
 ## Continuous integration

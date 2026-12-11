@@ -12,59 +12,67 @@ internal sealed class ManageForm : Form
 {
     private readonly AgentPaths _paths;
     private readonly InstallerRegistry _registry = InstallerRegistry.CreateDefault(new CommandRunner(NullLogger<CommandRunner>.Instance));
-    private readonly Label _status = Ui.Text("", 900);
-    private readonly ListView _certificates = NewList(("Certificate", 220), ("Expires", 90), ("Status", 260));
-    private readonly ListView _targets = NewList(("Installed to", 360));
-    private readonly Label _targetsTitle = new() { Text = "Select a certificate.", AutoSize = false, Height = 40, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
+    private readonly Ui.Banner _banner = new(Ui.Title, $"{Environment.MachineName}  ·  version {AgentInfo.Version}");
+    private readonly Label _status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 46, Padding = new Padding(10, 0, 10, 0), TextAlign = ContentAlignment.MiddleLeft };
+    private readonly ListView _certificates = Ui.List(("Certificate", 190), ("Expires", 86), ("Installation window", 150), ("Status", 300));
+    private readonly ListView _targets = Ui.List(("Installed to", 380));
+    private readonly Label _targetsTitle = new() { Text = "Select a certificate.", AutoSize = false, Height = 36, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft, ForeColor = Ui.Navy };
     private readonly Button _add;
     private readonly Button _edit;
     private readonly Button _remove;
+    private readonly Button _certificateWindow;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 10_000 };
 
     /// <param name="paths">The installation to manage; the standard one when null.</param>
     public ManageForm(AgentPaths? paths = null)
     {
         _paths = paths ?? AgentPaths.ForThisSystem();
-        Ui.SetUp(this, Ui.Title, new Size(900, 560));
-        MinimumSize = new Size(760, 460);
+        Ui.SetUp(this, Ui.Title, new Size(980, 600));
+        MinimumSize = new Size(820, 480);
+        Padding = Padding.Empty;
 
-        _add = Ui.Button("Add…", (_, _) => AddTarget());
+        _add = Ui.Button("Add…", (_, _) => AddTarget(), primary: true);
         _edit = Ui.Button("Change…", (_, _) => EditTarget());
         _remove = Ui.Button("Remove", (_, _) => RemoveTarget());
+        _certificateWindow = Ui.Button("Installation window…", (_, _) => ChangeWindow(SelectedCertificate));
         _certificates.SelectedIndexChanged += (_, _) => ShowTargets();
         _targets.SelectedIndexChanged += (_, _) => UpdateButtons();
         _targets.DoubleClick += (_, _) => EditTarget();
+        Ui.OwnerDraw(_certificates, 3, item => item.Tag is CertificateRow row ? row.Kind : null);
+        Ui.OwnerDraw(_targets, -1, _ => null);
 
         var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 6, 0) };
         left.Controls.Add(_certificates);
-        left.Controls.Add(new Label { Text = "Certificates this server may receive (allowed in the portal):", AutoSize = false, Height = 40, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft });
+        left.Controls.Add(new Label { Text = "Certificates this server may receive (allowed in the portal):", AutoSize = false, Height = 36, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft, ForeColor = Ui.Navy });
 
         var targetButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-        targetButtons.Controls.AddRange([_add, _edit, _remove]);
+        targetButtons.Controls.AddRange([_add, _edit, _remove, _certificateWindow]);
+        foreach (Control b in targetButtons.Controls)
+        {
+            b.Margin = new Padding(0, 6, 6, 0);
+        }
+
         var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 0, 0) };
         right.Controls.Add(_targets);
         right.Controls.Add(targetButtons);
         right.Controls.Add(_targetsTitle);
 
         var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         split.Controls.Add(left, 0, 0);
         split.Controls.Add(right, 1, 0);
 
-        var header = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        header.Controls.Add(Ui.Header($"{Ui.Title} – {Environment.MachineName}", Font));
-        header.Controls.Add(_status);
-
         var bottom = Ui.ButtonBar(
             Ui.Button("Close", (_, _) => Close()),
             Ui.Button("Refresh", (_, _) => Reload()),
-            Ui.Button("Restart service", (_, _) => RestartService()));
+            Ui.Button("Restart service", (_, _) => RestartService()),
+            Ui.Button("Server installation window…", (_, _) => ChangeWindow(null)));
 
-        Controls.Add(split);
-        Controls.Add(header);
-        Controls.Add(bottom);
+        // Docked controls are laid out from the last added: fill first, then the edges.
+        Controls.Add(Ui.Body(split, _status, bottom));
+        Controls.Add(_banner);
 
         _timer.Tick += (_, _) => Reload();
         Load += (_, _) =>
@@ -74,20 +82,11 @@ internal sealed class ManageForm : Form
         };
     }
 
-    private static ListView NewList(params (string Title, int Width)[] columns)
-    {
-        var list = new ListView { View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false, Dock = DockStyle.Fill };
-        foreach (var (title, width) in columns)
-        {
-            list.Columns.Add(title, width);
-        }
-
-        return list;
-    }
-
     private ConfigFile Config() => ConfigFile.Load(_paths.ConfigFile);
 
-    private string? SelectedCertificate => _certificates.SelectedItems.Count == 1 ? (string)_certificates.SelectedItems[0].Tag! : null;
+    private string? SelectedCertificate => _certificates.SelectedItems.Count == 1 ? ((CertificateRow)_certificates.SelectedItems[0].Tag!).Name : null;
+
+    private sealed record CertificateRow(string Name, ConsoleSetup.Kind Kind);
 
     /// <summary>Reads the configuration and the state the service keeps, keeping the selection.</summary>
     private void Reload()
@@ -95,18 +94,19 @@ internal sealed class ManageForm : Form
         var config = Config();
         var options = config.Options;
         var state = new StateStore(options.ResolveStateDirectory()).Load();
-        _status.Text = StatusText(options, state);
+        ShowStatus(options, state);
 
         var selected = SelectedCertificate;
         _certificates.BeginUpdate();
         _certificates.Items.Clear();
         foreach (var e in ConsoleSetup.Entries(config))
         {
-            var item = new ListViewItem([e.Name, e.Grant is null ? "" : e.Grant.NotAfter.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), ConsoleSetup.Status(e)])
+            var (kind, text) = ConsoleSetup.Describe(e);
+            var expires = e.Grant is null ? "" : e.Grant.NotAfter.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var item = new ListViewItem([e.Name, expires, ConsoleSetup.WindowText(options, e.Name), text])
             {
-                Tag = e.Name,
-                ForeColor = e.Grant is null ? SystemColors.GrayText
-                    : e.Targets.Count == 0 || e.Grant.LastSuccess || e.Grant.LastAttemptAt is null ? SystemColors.WindowText : Color.Firebrick,
+                Tag = new CertificateRow(e.Name, kind),
+                ForeColor = e.Grant is null ? Ui.Muted : Ui.Ink,
             };
             _certificates.Items.Add(item);
             item.Selected = string.Equals(e.Name, selected, StringComparison.OrdinalIgnoreCase);
@@ -121,23 +121,30 @@ internal sealed class ManageForm : Form
         ShowTargets();
     }
 
-    private static string StatusText(AgentOptions options, AgentStateData state)
+    /// <summary>The coloured line under the band: connection, approval, last error.</summary>
+    private void ShowStatus(AgentOptions options, AgentStateData state)
     {
         var contact = state.LastContactAt is { } at ? $"last contact {at.ToLocalTime():yyyy-MM-dd HH:mm}" : "not in contact yet";
-        var approval = state.ServerState switch
+        var (approval, kind) = state.ServerState switch
         {
-            AgentState.Approved => "approved",
-            AgentState.Pending => $"WAITING FOR APPROVAL: approve \"{Environment.MachineName}\" in the portal (Servers)",
-            AgentState.Disabled => "DISABLED in the portal",
-            _ => "unknown",
+            AgentState.Approved => ("approved", ConsoleSetup.Kind.Ok),
+            AgentState.Pending => ($"WAITING FOR APPROVAL: approve \"{Environment.MachineName}\" in the portal (Servers)", ConsoleSetup.Kind.Waiting),
+            AgentState.Disabled => ("DISABLED in the portal", ConsoleSetup.Kind.Failed),
+            _ => ("unknown", ConsoleSetup.Kind.Other),
         };
-        var text = $"EasyCert: {options.ServerUrl}  ·  {approval}  ·  {contact}";
+        var window = AgentWorker.WindowDescription(options, "");
+        var text = $"EasyCert: {options.ServerUrl}  ·  {approval}  ·  {contact}\nNew versions are installed {(window is null ? "as soon as they arrive" : "in the window " + window)}.";
         if (state.LastError is { Length: > 0 } error)
         {
-            text += $"\nLast error: {error}";
+            text = $"EasyCert: {options.ServerUrl}  ·  {approval}  ·  {contact}\nLast error: {error}";
+            kind = ConsoleSetup.Kind.Failed;
         }
 
-        return text;
+        var (back, fore, _) = Ui.PillStyle(kind);
+        _status.BackColor = back;
+        _status.ForeColor = fore;
+        _status.Text = text;
+        _banner.Subtitle = $"{Environment.MachineName}  ·  version {AgentInfo.Version}  ·  {approval.Split(':')[0].ToLowerInvariant()}";
     }
 
     private void ShowTargets()
@@ -173,7 +180,7 @@ internal sealed class ManageForm : Form
 
     private void UpdateButtons()
     {
-        _add.Enabled = SelectedCertificate is not null;
+        _add.Enabled = _certificateWindow.Enabled = SelectedCertificate is not null;
         _edit.Enabled = _remove.Enabled = _targets.SelectedIndices.Count == 1;
     }
 
@@ -231,6 +238,36 @@ internal sealed class ManageForm : Form
                     t.RemoveAt(index);
                 }
             });
+        }
+    }
+
+    /// <summary>The installation window of the server (<paramref name="name"/> null) or of one certificate.</summary>
+    private void ChangeWindow(string? name)
+    {
+        using var dialog = new WindowForm(name, Config().Options);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            var config = Config();
+            if (name is null)
+            {
+                config.SetInstallWindow(dialog.Result);
+            }
+            else
+            {
+                config.SetCertificateWindow(name, dialog.UseServerWindow, dialog.Result);
+            }
+
+            config.Save();
+            Reload();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Ui.Error(this, "Could not save the configuration: " + ex.Message);
         }
     }
 

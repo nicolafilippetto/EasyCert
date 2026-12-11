@@ -19,6 +19,15 @@ public sealed class GrantState
     /// <summary>Hash of the targets the installed version was installed to: a configuration change re-installs.</summary>
     public string? InstalledConfigHash { get; set; }
 
+    /// <summary>Expiry of the installed version: it is replaced before then even outside the installation window.</summary>
+    public DateTimeOffset? InstalledNotAfter { get; set; }
+
+    /// <summary>The last "Install now" request from the portal that was answered.</summary>
+    public DateTimeOffset? HandledInstallNowAt { get; set; }
+
+    /// <summary>The current version waits for the installation window, which opens at this time.</summary>
+    public DateTimeOffset? ScheduledAt { get; set; }
+
     public string? LastAttemptThumbprint { get; set; }
     public string? LastAttemptConfigHash { get; set; }
     public bool LastSuccess { get; set; }

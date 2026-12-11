@@ -21,20 +21,26 @@ internal static class Mapping
     public static CertificateDto ToDto(this ManagedCertificate c) => new(
         c.Id, c.Name, c.DnsNames, c.CaAccountId, c.CaAccount?.Name ?? "", c.KeyAlgorithm, c.RenewBeforeDays, c.Enabled,
         c.Enabled ? c.Status.ToString() : nameof(CertificateStatus.Disabled), c.LastError, c.LastAttemptAt, c.NextAttemptAt,
-        c.CurrentVersion?.NotAfter, c.CurrentVersion?.Thumbprint, c.Deployments.Count);
+        c.CurrentVersion?.NotAfter, c.CurrentVersion?.Thumbprint, c.Deployments.Count, c.Source.ToString(), c.CurrentVersion?.Issuer);
 
-    public static CertificateVersionDto ToDto(this CertificateVersion v) => new(v.Id, v.Thumbprint, v.Serial, v.NotBefore, v.NotAfter, v.Issuer, v.CreatedAt);
+    public static CertificateVersionDto ToDto(this CertificateVersion v)
+        => new(v.Id, v.Thumbprint, v.Serial, v.NotBefore, v.NotAfter, v.Issuer, v.CreatedAt, v.Source.ToString(), v.UploadedBy);
 
     /// <summary>Needs <see cref="Deployment.Agent"/> and the certificate with its current version loaded.</summary>
     public static DeploymentDto ToDto(this Deployment d)
     {
-        var targets = d.Agent is null || d.Certificate is null
+        var configured = d.Agent is null || d.Certificate is null
             ? null
-            : Configured(d.Agent).FirstOrDefault(c => string.Equals(c.CertificateName, d.Certificate.Name, StringComparison.OrdinalIgnoreCase))?.Targets;
+            : Configured(d.Agent).FirstOrDefault(c => string.Equals(c.CertificateName, d.Certificate.Name, StringComparison.OrdinalIgnoreCase));
+        var targets = configured?.Targets;
+        var current = d.Certificate?.CurrentVersion?.Thumbprint;
+        var upToDate = current is not null && string.Equals(current, d.InstalledThumbprint, StringComparison.OrdinalIgnoreCase);
         return new(
             d.Id, d.AgentId, d.Agent?.Name ?? "", d.CertificateId, d.Certificate?.Name ?? "", targets is { Count: > 0 }, targets ?? [],
-            d.InstalledThumbprint, d.LastSuccess, d.LastMessage, d.LastResultAt,
-            d.Certificate?.CurrentVersion is { } v && string.Equals(v.Thumbprint, d.InstalledThumbprint, StringComparison.OrdinalIgnoreCase));
+            d.InstalledThumbprint, d.LastSuccess, d.LastMessage, d.LastResultAt, upToDate,
+            configured?.InstallWindow,
+            !upToDate && current is not null && string.Equals(current, d.PendingThumbprint, StringComparison.OrdinalIgnoreCase) ? d.ScheduledAt : null,
+            upToDate ? null : d.InstallNowRequestedAt);
     }
 
     public static DomainDto ToDto(this Domain d) => new(

@@ -124,8 +124,12 @@ public sealed class AgentWorker : BackgroundService
 
         var state = stateStore.Load();
         var reports = state.PendingReports.ToList();
+        var scheduled = state.Grants
+            .Where(g => g.Value.ScheduledAt is not null && g.Value.Thumbprint is not null)
+            .Select(g => new ScheduledInstall(g.Key, g.Value.Thumbprint!, g.Value.ScheduledAt!.Value))
+            .ToList();
         var response = await server.PostAsync<HeartbeatResponse>(AgentApi.Heartbeat, new HeartbeatRequest(
-            AgentInfo.Version, Environment.MachineName, System.Runtime.InteropServices.RuntimeInformation.OSDescription, Configured(opts), reports), ct);
+            AgentInfo.Version, Environment.MachineName, System.Runtime.InteropServices.RuntimeInformation.OSDescription, Configured(opts), reports, scheduled), ct);
 
         state.PendingReports.RemoveAll(reports.Contains);
         state.ServerState = response.State;
@@ -174,8 +178,101 @@ public sealed class AgentWorker : BackgroundService
         => opts.Certificates
             .Where(c => c.Value.Count > 0)
             .Take(200)
-            .Select(c => new ConfiguredCertificate(c.Key, c.Value.Take(20).Select(TargetText.Describe).ToList()))
+            .Select(c => new ConfiguredCertificate(c.Key, c.Value.Take(20).Select(TargetText.Describe).ToList(), WindowDescription(opts, c.Key)))
             .ToList();
+
+    /// <summary>The installation window of a certificate as shown in the portal; null = as soon as received.</summary>
+    internal static string? WindowDescription(AgentOptions opts, string certificateName)
+    {
+        try
+        {
+            return opts.WindowFor(certificateName)?.ToString();
+        }
+        catch (FormatException)
+        {
+            return "not valid: new versions wait until it is fixed";
+        }
+    }
+
+    /// <summary>What to do with a granted certificate whose targets are configured here.</summary>
+    internal enum Decision
+    {
+        UpToDate,
+
+        /// <summary>A failed attempt is retried later.</summary>
+        RetryLater,
+
+        /// <summary>The new version waits for the installation window.</summary>
+        Wait,
+        Install,
+    }
+
+    /// <summary>
+    /// Decides whether to install now. New versions of a certificate already installed wait for the
+    /// installation window, except for "Install now" from the portal and when the installed version
+    /// would expire before the window opens. A first installation, or a change of the targets made on
+    /// this server, is applied at once: someone just asked for it.
+    /// </summary>
+    internal static (Decision Decision, DateTimeOffset? WindowOpens, bool InstallNowRequest) Decide(
+        GrantState gs, CertificateGrant grant, string configHash, AgentOptions opts, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        if (string.Equals(gs.InstalledThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.InstalledConfigHash == configHash)
+        {
+            return (Decision.UpToDate, null, false);
+        }
+
+        var installNow = grant.InstallNowRequestedAt is { } requested && requested != gs.HandledInstallNowAt;
+        var localChange = gs.InstalledThumbprint is null || gs.InstalledConfigHash != configHash;
+        if (!installNow && !localChange)
+        {
+            InstallWindow? window;
+            var valid = true;
+            try
+            {
+                window = opts.WindowFor(grant.CertificateName);
+            }
+            catch (FormatException)
+            {
+                window = null;
+                valid = false;
+            }
+
+            if (window is not null || !valid)
+            {
+                var local = TimeZoneInfo.ConvertTime(now, zone).DateTime;
+                DateTimeOffset? opens = window is null ? null : ToOffset(window.NextOpen(local), zone);
+                var open = window?.IsOpen(local) ?? false;
+
+                // Never let the installed version expire while waiting (an invalid window never opens:
+                // install anyway on the last day).
+                var expiresFirst = gs.InstalledNotAfter is { } expires && expires <= (opens ?? now.AddDays(1)).AddHours(1);
+                if (!open && !expiresFirst)
+                {
+                    return (Decision.Wait, opens, false);
+                }
+            }
+        }
+
+        if (!installNow && !gs.LastSuccess
+            && string.Equals(gs.LastAttemptThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.LastAttemptConfigHash == configHash
+            && gs.LastAttemptAt is { } last && now - last < TimeSpan.FromMinutes(opts.RetryFailedAfterMinutes))
+        {
+            return (Decision.RetryLater, null, false);
+        }
+
+        return (Decision.Install, null, installNow);
+    }
+
+    private static DateTimeOffset ToOffset(DateTime local, TimeZoneInfo zone)
+    {
+        // A local time skipped by a daylight-saving change does not exist: use the first valid minute after it.
+        while (zone.IsInvalidTime(local))
+        {
+            local = local.AddMinutes(1);
+        }
+
+        return new DateTimeOffset(local, zone.GetUtcOffset(local));
+    }
 
     /// <summary>Changes whenever a target of the certificate changes, so that the new settings get applied.</summary>
     internal static string ConfigHash(IReadOnlyList<TargetOptions> targets)
@@ -191,15 +288,36 @@ public sealed class AgentWorker : BackgroundService
 
         var gs = state.Grants[grant.GrantId];
         var hash = ConfigHash(targets);
-        if (string.Equals(gs.InstalledThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.InstalledConfigHash == hash)
+        var (decision, opens, installNow) = Decide(gs, grant, hash, opts, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+        if (decision == Decision.Wait)
+        {
+            if (gs.ScheduledAt != opens)
+            {
+                gs.ScheduledAt = opens;
+                stateStore.Save(state);
+                _logger.LogInformation(
+                    "New version of {Certificate} received; it will be installed in the installation window ({Window})",
+                    grant.CertificateName, opens is { } at ? $"from {at:yyyy-MM-dd HH:mm}" : "not valid: fix it");
+            }
+
+            return;
+        }
+
+        if (gs.ScheduledAt is not null)
+        {
+            gs.ScheduledAt = null;
+            stateStore.Save(state);
+        }
+
+        if (decision != Decision.Install)
         {
             return;
         }
 
-        if (!gs.LastSuccess && string.Equals(gs.LastAttemptThumbprint, grant.Thumbprint, StringComparison.OrdinalIgnoreCase) && gs.LastAttemptConfigHash == hash
-            && gs.LastAttemptAt is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromMinutes(opts.RetryFailedAfterMinutes))
+        if (installNow)
         {
-            return;
+            gs.HandledInstallNowAt = grant.InstallNowRequestedAt;
+            _logger.LogInformation("Installing {Certificate} now, as asked from the portal", grant.CertificateName);
         }
 
         gs.LastAttemptAt = DateTimeOffset.UtcNow;
@@ -210,6 +328,7 @@ public sealed class AgentWorker : BackgroundService
         {
             gs.InstalledThumbprint = grant.Thumbprint;
             gs.InstalledConfigHash = hash;
+            gs.InstalledNotAfter = grant.NotAfter;
             _logger.LogInformation("Installed {Certificate}: {Message}", grant.CertificateName, message);
         }
         else
@@ -219,7 +338,9 @@ public sealed class AgentWorker : BackgroundService
 
         gs.LastSuccess = success;
         gs.LastMessage = message;
-        state.PendingReports.Add(new DeploymentReport(grant.GrantId, grant.Thumbprint, success, message.Length > 2000 ? message[..2000] : message, DateTimeOffset.UtcNow));
+        state.PendingReports.Add(new DeploymentReport(
+            grant.GrantId, grant.Thumbprint, success, message.Length > 2000 ? message[..2000] : message, DateTimeOffset.UtcNow,
+            installNow ? grant.InstallNowRequestedAt : null));
         stateStore.Save(state);
     }
 

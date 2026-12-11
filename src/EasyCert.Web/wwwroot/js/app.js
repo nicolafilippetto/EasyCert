@@ -13,3 +13,16 @@ document.addEventListener('click', async (event) => {
         // Clipboard not available (non-secure context): ignore.
     }
 });
+
+// Saves a file produced by the server (export): base64 content, kept in memory only.
+window.easycertDownload = (fileName, contentType, base64) => {
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+};

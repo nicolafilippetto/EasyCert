@@ -79,6 +79,11 @@ package it downloads.
 - **Validation on the server**: every form and API request is validated by the core or the portal on the
   server; nothing relies on checks in the browser.
 - **Audit**: every change, issuance, installation and sign-in event is in the activity log.
+- **Uploaded certificates and exports**: uploaded files are checked on the server (at most 256 KB each;
+  the key must match the certificate; expired certificates and RSA keys under 2048 bits are refused) and the
+  private key is stored encrypted like any other. Exporting a certificate with its key (PFX with a password
+  of at least 8 characters, or PEM files) is for administrators only, is never cached by the portal and is
+  recorded in the activity log with the format; so are uploads, replacements and every **Install now**.
 
 To check a running installation from the outside (headers, cookies, TLS, files that must not be served,
 antiforgery, rate limit), run `tests/e2e/security-checks.sh https://<EASYCERT_HOSTNAME>` from a machine

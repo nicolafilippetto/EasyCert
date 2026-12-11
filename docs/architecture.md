@@ -27,9 +27,18 @@ The ACME client is EasyCert's own implementation (`src/EasyCert.Acme`): JWS with
 keys, External Account Binding (HS256) for commercial CAs, nonce handling and retries. It is tested
 against [Pebble](https://github.com/letsencrypt/pebble), Let's Encrypt's test CA.
 
+## Certificates from other CAs
+
+A certificate can also be **uploaded** (PFX, or certificate + key + chain, in PEM or DER) instead of issued
+through ACME. It is the same kind of object: same id, same grants, same versions, same expiry alerts. The
+core checks the files, finds the leaf by its key, orders the chain and leaves out roots. **Replace** adds a
+new version to the existing certificate (names that differ need a confirmation), so every server allowed
+to receive it installs the new version. A certificate can switch from uploads to ACME and back; uploaded
+certificates are never renewed by the renewal worker, which instead alerts before they expire.
+
 ## Renewal
 
-The renewal worker checks every certificate periodically (`Renewal:CheckIntervalMinutes`). A certificate is
+The renewal worker checks every ACME certificate periodically (`Renewal:CheckIntervalMinutes`). A certificate is
 renewed when the remaining lifetime falls below its "renew before" setting, or by default when one third of
 its lifetime remains (30 days for a 90-day certificate; this keeps working when CAs move to shorter
 lifetimes). Failures are retried with exponential backoff and reported by e-mail. "Renew now" in the portal
@@ -50,8 +59,11 @@ forces a renewal.
   certificate, with a description of what is configured locally (e.g. "IIS: Default Web Site"), shown in
   the portal. The answer lists its grants (certificate, name, current version thumbprint). For every
   granted certificate that is configured locally, when the thumbprint or the local destinations change, the
-  agent downloads the material, installs it to each destination and reports the result. The client
-  certificate is renewed automatically before it expires.
+  agent downloads the material, installs it to each destination and reports the result. A new version of a
+  certificate already installed waits for the server's **installation window**, if one is set; the agent
+  reports the time it will install it, and an **Install now** request from the portal (carried in the
+  heartbeat answer, echoed back in the report) skips the window once. The client certificate is renewed
+  automatically before it expires.
 - **Updates**: when the core has a newer agent version, the agent downloads the signed manifest and the
   package, checks the signature against the public keys built into the agent and the package hash
   against the manifest, then replaces itself. The core only relays files and cannot forge an update.

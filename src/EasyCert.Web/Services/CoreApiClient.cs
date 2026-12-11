@@ -35,6 +35,14 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
     public Task<CertificateDto> UpdateCertificateAsync(Guid id, UpdateCertificateRequest r) => SendAsync<CertificateDto>(HttpMethod.Put, $"certificates/{id}", r);
     public Task RenewCertificateAsync(Guid id) => SendAsync(HttpMethod.Post, $"certificates/{id}/renew");
     public Task DeleteCertificateAsync(Guid id) => SendAsync(HttpMethod.Delete, $"certificates/{id}");
+    public Task<UploadPreviewDto> PreviewUploadAsync(UploadCertificateRequest r, Guid? replacing)
+        => SendAsync<UploadPreviewDto>(HttpMethod.Post, "certificates/upload/preview" + (replacing is { } id ? $"?replacing={id}" : ""), r);
+    public Task<CertificateDto> UploadCertificateAsync(UploadCertificateRequest r) => SendAsync<CertificateDto>(HttpMethod.Post, "certificates/upload", r);
+    public Task<CertificateDto> ReplaceCertificateAsync(Guid id, UploadCertificateRequest r) => SendAsync<CertificateDto>(HttpMethod.Post, $"certificates/{id}/replace", r);
+    public Task<CertificateDto> UseAcmeAsync(Guid id, UseAcmeRequest r) => SendAsync<CertificateDto>(HttpMethod.Post, $"certificates/{id}/use-acme", r);
+    public Task<ExportedFile> ExportCertificateAsync(Guid id, ExportCertificateRequest r) => SendAsync<ExportedFile>(HttpMethod.Post, $"certificates/{id}/export", r);
+    public Task InstallNowAsync(Guid certificateId) => SendAsync(HttpMethod.Post, $"certificates/{certificateId}/install-now");
+    public Task InstallNowOnServerAsync(Guid deploymentId) => SendAsync(HttpMethod.Post, $"deployments/{deploymentId}/install-now");
 
     public Task CreateDeploymentAsync(CreateDeploymentRequest r) => SendAsync(HttpMethod.Post, "deployments", r);
     public Task DeleteDeploymentAsync(Guid id) => SendAsync(HttpMethod.Delete, $"deployments/{id}");

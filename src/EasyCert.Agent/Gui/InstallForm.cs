@@ -20,9 +20,10 @@ internal sealed class InstallForm : Form
 
     public InstallForm()
     {
-        Ui.SetUp(this, "Install EasyCert Agent", new Size(560, 400));
+        Ui.SetUp(this, "Install EasyCert Agent", new Size(580, 460));
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
+        Padding = Padding.Empty;
 
         _intro = Ui.Text(
             "EasyCert installs and renews the TLS certificates of this server.\n\n"
@@ -33,27 +34,26 @@ internal sealed class InstallForm : Form
         Ui.AddRow(grid, "EasyCert address", _server);
         Ui.AddRow(grid, "Association code", _code);
 
-        _install = Ui.Button("Install", async (_, _) => await InstallAsync());
+        _install = Ui.Button("Install", async (_, _) => await InstallAsync(), primary: true);
         _close = Ui.Button("Close", (_, _) => Close());
         _configure = Ui.Button("Choose where certificates go…", (_, _) =>
         {
             OpenManagement = true;
             Close();
-        });
+        }, primary: true);
         _configure.Visible = false;
         AcceptButton = _install;
         CancelButton = _close;
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        top.Controls.Add(Ui.Header(Ui.Title, Font));
         top.Controls.Add(_intro);
+        _log.BackColor = Color.White;
+        _log.BorderStyle = BorderStyle.FixedSingle;
+        _log.Font = new Font(FontFamily.GenericMonospace, Font.Size);
 
         // Docked controls are laid out from the last added: fill first, then the edges.
-        Controls.Add(_log);
-        Controls.Add(_progress);
-        Controls.Add(grid);
-        Controls.Add(top);
-        Controls.Add(Ui.ButtonBar(_close, _install, _configure));
+        Controls.Add(Ui.Body(_log, _progress, grid, top, Ui.ButtonBar(_close, _install, _configure)));
+        Controls.Add(new Ui.Banner(Ui.Title, $"Certificates installed and renewed automatically  ·  version {AgentInfo.Version}"));
 
         Load += (_, _) => PrefillFromClipboard();
     }

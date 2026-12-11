@@ -9,6 +9,36 @@ namespace EasyCert.Agent;
 /// </summary>
 public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers, TextReader input, TextWriter output)
 {
+    /// <summary>Colour the output (ANSI): on for a terminal unless NO_COLOR is set.</summary>
+    public bool Colors { get; init; }
+
+    public static bool TerminalSupportsColors
+        => !Console.IsOutputRedirected && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"))
+            && Environment.GetEnvironmentVariable("TERM") is not "dumb";
+
+    public enum Kind
+    {
+        Ok,
+        Waiting,
+        Scheduled,
+        Failed,
+        NotConfigured,
+        Other,
+    }
+
+    private string Paint(string text, Kind kind) => !Colors ? text : kind switch
+    {
+        Kind.Ok => $"\u001b[32m{text}\u001b[0m",
+        Kind.Waiting => $"\u001b[33m{text}\u001b[0m",
+        Kind.Scheduled => $"\u001b[36m{text}\u001b[0m",
+        Kind.Failed => $"\u001b[31m{text}\u001b[0m",
+        Kind.NotConfigured => $"\u001b[35m{text}\u001b[0m",
+        _ => $"\u001b[2m{text}\u001b[0m",
+    };
+
+    private string Bold(string text) => Colors ? $"\u001b[1m{text}\u001b[0m" : text;
+
+    private void Title(string text) => output.WriteLine(Colors ? $"\u001b[1;38;5;33m{text}\u001b[0m" : text);
     /// <summary>A certificate shown in the setup screens: allowed by the portal, configured here, or both.</summary>
     public sealed record Entry(string Name, GrantState? Grant, IReadOnlyList<TargetOptions> Targets);
 
@@ -28,26 +58,44 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         return entries;
     }
 
-    public static string Status(Entry e)
+    public static string Status(Entry e) => Describe(e).Text;
+
+    public static (Kind Kind, string Text) Describe(Entry e)
     {
         if (e.Grant is null)
         {
-            return "configured here, not allowed by the portal";
+            return (Kind.Other, "configured here, not allowed by the portal");
         }
 
         if (e.Targets.Count == 0)
         {
-            return "allowed, NOT configured on this server";
+            return (Kind.NotConfigured, "allowed, NOT configured on this server");
+        }
+
+        if (e.Grant.ScheduledAt is { } at)
+        {
+            return (Kind.Scheduled, $"new version waits for the installation window ({at.ToLocalTime():yyyy-MM-dd HH:mm})");
         }
 
         if (e.Grant.LastAttemptAt is null)
         {
-            return "waiting to be installed";
+            return (Kind.Waiting, "waiting to be installed");
         }
 
-        return e.Grant.LastSuccess && string.Equals(e.Grant.InstalledThumbprint, e.Grant.Thumbprint, StringComparison.OrdinalIgnoreCase)
-            ? $"installed {e.Grant.LastAttemptAt.Value.ToLocalTime():yyyy-MM-dd HH:mm}"
-            : "FAILED: " + e.Grant.LastMessage;
+        if (e.Grant.LastSuccess && string.Equals(e.Grant.InstalledThumbprint, e.Grant.Thumbprint, StringComparison.OrdinalIgnoreCase))
+        {
+            return (Kind.Ok, $"installed {e.Grant.LastAttemptAt.Value.ToLocalTime():yyyy-MM-dd HH:mm}");
+        }
+
+        return e.Grant.LastSuccess ? (Kind.Waiting, "new version waiting to be installed") : (Kind.Failed, "FAILED: " + e.Grant.LastMessage);
+    }
+
+    /// <summary>The installation window of a certificate, as text, saying where it comes from.</summary>
+    public static string WindowText(AgentOptions options, string certificateName)
+    {
+        var own = options.InstallWindows.Any(w => string.Equals(w.Key, certificateName, StringComparison.OrdinalIgnoreCase));
+        var text = AgentWorker.WindowDescription(options, certificateName) ?? "as soon as received";
+        return own ? text + " (own setting)" : text;
     }
 
     public int ShowStatus()
@@ -55,7 +103,7 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         var options = config.Options;
         var state = new StateStore(options.ResolveStateDirectory()).Load();
         var identity = new IdentityStore(options.ResolveStateDirectory());
-        output.WriteLine($"EasyCert agent {AgentInfo.Version} ({AgentInfo.RuntimeId})");
+        Title($"EasyCert agent {AgentInfo.Version} ({AgentInfo.RuntimeId})");
         output.WriteLine($"Configuration: {config.FilePath}{(config.Exists ? "" : " (missing)")}");
         output.WriteLine($"EasyCert:      {(options.ServerUrl.Length > 0 ? options.ServerUrl : "-")}");
         output.WriteLine($"Associated:    {(identity.IsEnrolled ? $"yes, server id {state.AgentId}" : "no: run easycert-agent install --server <address> --code <code>")}");
@@ -65,18 +113,26 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
             output.WriteLine($"Approval:      {(state.ServerState?.ToString() ?? "unknown")} ({contact})");
         }
 
+        var serverWindow = AgentWorker.WindowDescription(options, "");
+        output.WriteLine($"Installation:  {(serverWindow is null ? "as soon as a new version is received" : "in the window " + serverWindow)}");
         if (state.LastError is { Length: > 0 } error)
         {
-            output.WriteLine($"Last error:    {error}");
+            output.WriteLine($"Last error:    {Paint(error, Kind.Failed)}");
         }
 
         output.WriteLine();
         var entries = Entries(config);
-        output.WriteLine(entries.Count == 0 ? "No certificate is allowed for this server yet: allow some in the portal (Servers → Certificates)." : "Certificates:");
+        output.WriteLine(entries.Count == 0 ? "No certificate is allowed for this server yet: allow some in the portal (Servers → Certificates)." : Bold("Certificates:"));
         foreach (var e in entries)
         {
-            output.WriteLine($"  {e.Name}{(e.Grant is null ? "" : $"  (expires {e.Grant.NotAfter.ToLocalTime():yyyy-MM-dd})")}");
-            output.WriteLine($"      {Status(e)}");
+            var (kind, text) = Describe(e);
+            output.WriteLine($"  {Bold(e.Name)}{(e.Grant is null ? "" : $"  (expires {e.Grant.NotAfter.ToLocalTime():yyyy-MM-dd})")}");
+            output.WriteLine($"      {Paint(text, kind)}");
+            if (options.InstallWindows.Any(x => string.Equals(x.Key, e.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                output.WriteLine($"      installation window: {WindowText(options, e.Name)}");
+            }
+
             foreach (var t in e.Targets)
             {
                 output.WriteLine($"      → {TargetText.Describe(t)}");
@@ -87,7 +143,7 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         if (problems.Count > 0)
         {
             output.WriteLine();
-            output.WriteLine("Configuration problems:");
+            output.WriteLine(Paint("Configuration problems:", Kind.Failed));
             problems.ForEach(p => output.WriteLine("  " + p));
         }
 
@@ -96,7 +152,8 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
 
     public int Run()
     {
-        output.WriteLine("EasyCert agent setup: choose where each certificate is installed on this server.");
+        Title("EasyCert agent setup");
+        output.WriteLine("Choose where each certificate is installed on this server, and when.");
         output.WriteLine($"Configuration file: {config.FilePath}");
         while (true)
         {
@@ -109,9 +166,11 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
 
             for (var i = 0; i < entries.Count; i++)
             {
-                output.WriteLine($"  {i + 1}) {entries[i].Name}: {Status(entries[i])}");
+                var (kind, text) = Describe(entries[i]);
+                output.WriteLine($"  {i + 1}) {Bold(entries[i].Name)}: {Paint(text, kind)}");
             }
 
+            output.WriteLine($"  w) installation window of this server: {AgentWorker.WindowDescription(config.Options, "") ?? "as soon as received"}");
             output.WriteLine("  n) another certificate, by name");
             output.WriteLine("  q) quit");
             var choice = Ask("Choose");
@@ -120,7 +179,17 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
                 return 0;
             }
 
-            if (choice is "n" or "N")
+            if (choice is "w" or "W")
+            {
+                var answer = Ask("When to install new versions: a window such as \"daily 03:00-05:00\" or \"Mon-Fri 22:00-23:30\", or \"immediate\"", AgentWorker.WindowDescription(config.Options, "") ?? InstallWindow.Immediate);
+                if (TryWindow(answer, out var window))
+                {
+                    config.SetInstallWindow(window);
+                    config.Save();
+                    output.WriteLine(Paint(window is null ? "Saved: new versions are installed as soon as they are received." : $"Saved: new versions are installed {window}.", Kind.Ok));
+                }
+            }
+            else if (choice is "n" or "N")
             {
                 var name = Ask("Certificate name, as shown in the portal");
                 if (!string.IsNullOrWhiteSpace(name))
@@ -141,7 +210,7 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         {
             var targets = config.Targets(name);
             output.WriteLine();
-            output.WriteLine($"{name}:");
+            output.WriteLine(Bold($"{name}:"));
             if (targets.Count == 0)
             {
                 output.WriteLine("  not installed anywhere on this server yet.");
@@ -158,12 +227,29 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
                 output.WriteLine("  d) remove a destination");
             }
 
+            output.WriteLine($"  w) installation window: {WindowText(config.Options, name)}");
             output.WriteLine("  b) back");
             var choice = Ask("Choose");
             switch (choice)
             {
                 case null or "b" or "B":
                     return;
+                case "w" or "W":
+                    var answer = Ask("\"server\" (same as this server), \"immediate\", or a window such as \"daily 03:00-05:00\"", "server");
+                    if (string.Equals(answer, "server", StringComparison.OrdinalIgnoreCase))
+                    {
+                        config.SetCertificateWindow(name, useServerWindow: true, null);
+                        config.Save();
+                        output.WriteLine(Paint("Saved: it follows the server's installation window.", Kind.Ok));
+                    }
+                    else if (TryWindow(answer, out var window))
+                    {
+                        config.SetCertificateWindow(name, useServerWindow: false, window);
+                        config.Save();
+                        output.WriteLine(Paint(window is null ? "Saved: installed as soon as received." : $"Saved: installed {window}.", Kind.Ok));
+                    }
+
+                    break;
                 case "a" or "A":
                     if (AskTarget(name) is { } target)
                     {
@@ -188,7 +274,22 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
     {
         config.SetTargets(name, targets);
         config.Save();
-        output.WriteLine("Saved: the agent applies the change within a few seconds.");
+        output.WriteLine(Paint("Saved: the agent applies the change within a few seconds.", Kind.Ok));
+    }
+
+    private bool TryWindow(string? text, out InstallWindow? window)
+    {
+        try
+        {
+            window = InstallWindow.Parse(text);
+            return true;
+        }
+        catch (FormatException ex)
+        {
+            output.WriteLine(Paint(ex.Message, Kind.Failed));
+            window = null;
+            return false;
+        }
     }
 
     private TargetOptions? AskTarget(string name)
@@ -258,7 +359,7 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         var problems = installers.ValidateTarget(name, target, config.Options.AllowedPaths).ToList();
         if (problems.Count > 0)
         {
-            problems.ForEach(p => output.WriteLine("  " + p));
+            problems.ForEach(p => output.WriteLine("  " + Paint(p, Kind.Failed)));
             output.WriteLine("Not added.");
             return null;
         }

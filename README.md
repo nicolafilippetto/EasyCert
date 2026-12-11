@@ -14,6 +14,14 @@ with a clear web portal to see the state of everything.
   Services with External Account Binding (EAB). Wildcards included.
 - **DNS-01 through a dedicated acme-dns server**: each name delegates `_acme-challenge` with one CNAME.
   Your DNS provider's API keys are never needed, and acme-dns (port 53) is the only service on the Internet.
+- **Certificates from any other CA too**: upload a PFX, or the certificate and key (CRT/KEY, with the
+  chain), from a commercial CA or an internal PKI. Each certificate keeps its own identity: when the CA
+  renews it, open it and click **Replace**, and every server that receives it installs the new version.
+  You can move a certificate between ACME and uploads at any time, and **export** it (PFX, PEM files or
+  certificate only; administrators only, recorded in the activity log).
+- **Installation windows**: each server installs new versions only in its window (e.g. `Mon-Fri 22:00-23:30`),
+  per server or per certificate, so services restart when it suits you. **Install now** in the portal skips
+  the window for urgent changes; a certificate about to expire is never left waiting.
 - **Agents for Windows and Linux** (.NET, single executable). On Windows: download it from the portal,
   double-click, type the EasyCert address and the association code; a small window then lets you pick the
   **IIS websites**, the **certificate store**, **folders** (PEM, PFX, DER) or **Tomcat** for each certificate.
