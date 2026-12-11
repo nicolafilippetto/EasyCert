@@ -26,6 +26,18 @@ public sealed class InstallerRegistry(IEnumerable<IInstaller> installers)
             problems.Add("Agent:CaFingerprint is required.");
         }
 
+        foreach (var (key, text) in options.InstallWindows.Select(w => (w.Key + ": ", (string?)w.Value)).Prepend(("", options.InstallWindow)))
+        {
+            try
+            {
+                InstallWindow.Parse(text);
+            }
+            catch (FormatException ex)
+            {
+                problems.Add($"Installation window {key}{ex.Message} New versions are not installed until it is fixed.");
+            }
+        }
+
         foreach (var (name, targets) in options.Certificates)
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 200)

@@ -21,6 +21,32 @@ A certificate that the portal allows but that is not configured on the server is
 the portal shows it as **To configure on the server**. Once configured, the portal shows where it is
 installed (e.g. "IIS: Default Web Site") and whether it is up to date.
 
+## When new versions are installed
+
+By default a new version is installed as soon as the agent receives it. A server can instead install new
+versions only in an **installation window**, in its local time:
+
+| Window | Meaning |
+|---|---|
+| `immediate` (or nothing) | As soon as received (default). |
+| `daily 03:00-05:00` | Every day between 03:00 and 05:00. |
+| `Mon-Fri 22:00-23:30` | Working days, in the evening. |
+| `Sat,Sun 01:00-06:00` | At the weekend. |
+| `Sun 23:00-02:00` | Crossing midnight: it starts on Sunday and ends on Monday at 02:00. |
+
+The window is set for the whole server and, if needed, differently for one certificate (`setup`, option
+`w`; on Windows the **Installation window…** buttons). These are always installed at once, whatever the
+window:
+
+- the first installation of a certificate, and any change of where it goes (made on the server);
+- **Install now** in the portal (on the certificate, for every server, or on one server): for urgent
+  changes, such as a revoked certificate or a change of CA;
+- a version that would otherwise expire before the window opens.
+
+While a new version waits, the portal shows it as **Scheduled** with the time the window opens. An invalid
+window holds new versions (except on the last day before expiry) and is reported by `check-config` and in
+the portal.
+
 ## Install on Windows
 
 1. In the portal: **Servers → Add a server**, tab **Windows**. Download the agent and keep the page open: it
@@ -107,6 +133,8 @@ used. The address does not have to match the EasyCert certificate: trust comes f
     "ServerUrl": "https://easycert.example.internal:8443",
     "CaFingerprint": "sha256:…",
     "AllowUpdates": true,
+    "InstallWindow": "Mon-Fri 22:00-23:30",
+    "InstallWindows": { "app.example.com": "immediate" },
     "Certificates": {
       "www.example.com": [
         { "Type": "Iis", "Sites": [ "Default Web Site", "Shop" ] },
@@ -127,7 +155,8 @@ used. The address does not have to match the EasyCert certificate: trust comes f
 ```
 
 `Certificates` maps the certificate's name **as shown in the portal** (case does not matter) to the list of
-places it goes.
+places it goes. `InstallWindow` is the server's installation window and `InstallWindows` gives single
+certificates their own (see [When new versions are installed](#when-new-versions-are-installed)).
 
 ### Destination types
 
@@ -160,7 +189,7 @@ after `RetryFailedAfterMinutes` (default 30), or at once after a configuration c
 | | |
 |---|---|
 | `easycert-agent install --server <address> --code <code> [--quiet] [--no-start]` | Associates the server and installs or updates the service. Without `--code` on an installed server: updates the program only. |
-| `easycert-agent setup` | Interactive: where each certificate goes. |
+| `easycert-agent setup` | Interactive: where each certificate goes, and the installation windows. |
 | `easycert-agent status` | Association, approval, last contact, certificates and their last result. |
 | `easycert-agent check-config` | Validates the configuration. |
 | `easycert-agent uninstall [--purge]` | Removes the service and the program; `--purge` also configuration and identity. |

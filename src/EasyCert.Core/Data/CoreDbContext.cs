@@ -44,11 +44,14 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
         {
             e.HasIndex(x => x.Name).IsUnique();
             e.Property(x => x.Status).HasConversion<string>();
+            e.Property(x => x.Source).HasConversion<string>();
             e.Property(x => x.DnsNames).HasConversion(listConverter, listComparer);
             e.HasOne(x => x.CaAccount).WithMany().HasForeignKey(x => x.CaAccountId).OnDelete(DeleteBehavior.Restrict);
             e.HasMany(x => x.Versions).WithOne(v => v.Certificate).HasForeignKey(v => v.CertificateId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.CurrentVersion).WithMany().HasForeignKey(x => x.CurrentVersionId).OnDelete(DeleteBehavior.NoAction);
         });
+
+        b.Entity<CertificateVersion>().Property(x => x.Source).HasConversion<string>();
 
         b.Entity<Agent>(e =>
         {

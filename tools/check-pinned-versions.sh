@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compares the versions pinned with ARG in the Dockerfiles (which Dependabot does not track) with
-# their upstream repositories, and prints a Markdown report of what is behind.
+# Compares the versions pinned with ARG in the Dockerfiles and the gitleaks version of the CI, which
+# Dependabot does not track, with their upstream repositories, and prints a Markdown report of what is behind.
 # Exit code: 0 when everything is current, 10 when something should be updated, other on errors.
 # Usage: tools/check-pinned-versions.sh [repository root]
 set -euo pipefail
@@ -52,6 +52,14 @@ pinned="$(arg "$DOCKER/Dockerfile.core" CHISEL_VERSION)"
 latest="$(latest_tag "$url")"
 if [ -n "$latest" ] && [ "$latest" != "$pinned" ]; then
   add "- **chisel** \`$pinned\` → \`$latest\` ($url/releases/tag/$latest): update \`CHISEL_VERSION\` in \`deploy/docker/Dockerfile.core\` and \`Dockerfile.web\`."
+fi
+
+# gitleaks: secret scan of the CI, pinned with its checksums in .github/workflows/ci.yml.
+url=https://github.com/gitleaks/gitleaks
+pinned="v$(sed -n 's/^ *GITLEAKS_VERSION: *//p' "$ROOT/.github/workflows/ci.yml" | head -n 1)"
+latest="$(latest_tag "$url")"
+if [ -n "$latest" ] && [ "$latest" != "$pinned" ]; then
+  add "- **gitleaks** \`$pinned\` → \`$latest\` ($url/releases/tag/$latest): update \`GITLEAKS_VERSION\` and the two \`GITLEAKS_SHA256_*\` (from the release's checksums file) in \`.github/workflows/ci.yml\`."
 fi
 
 # chisel-releases: slice definitions and Ubuntu archive keys, pinned by commit.

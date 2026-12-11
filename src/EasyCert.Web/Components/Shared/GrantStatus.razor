@@ -12,6 +12,15 @@ else if (!Grant.Configured)
 {
     <StatusBadge Status="Waiting" Label="To configure on the server" />
 }
+else if (Grant.InstallNowRequestedAt is not null)
+{
+    <StatusBadge Status="Pending" Label="Install now requested" />
+}
+else if (Grant.ScheduledAt is { } at)
+{
+    <StatusBadge Status="Pending" Label="Scheduled" />
+    <div class="small muted">in the server's window, <Time Value="at" /></div>
+}
 else
 {
     <StatusBadge Status="Waiting" Label="Waiting for the server" />

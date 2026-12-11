@@ -1,5 +1,6 @@
 @page "/certificates/{Id:guid}"
 @inject NavigationManager Nav
+@inject IJSRuntime JS
 
 <PageTitle>@(detail?.Certificate.Name ?? "Certificate") · EasyCert</PageTitle>
 
@@ -16,7 +17,16 @@
         @if (IsAdmin)
         {
             <div class="btn-row">
-                <button class="btn primary" disabled="@(Busy || !c.Enabled)" @onclick="Renew">↻ Renew now</button>
+                @if (c.Source == "Acme")
+                {
+                    <button class="btn primary" disabled="@(Busy || !c.Enabled)" @onclick="Renew">↻ Renew now</button>
+                }
+                <button class="btn @(c.Source == "Manual" ? "primary" : "")" disabled="@Busy" @onclick="() => Show(Panel.Replace)">⬆ Replace</button>
+                <button class="btn" disabled="@(Busy || c.Thumbprint is null)" @onclick="() => Show(Panel.Export)">⬇ Export</button>
+                @if (detail.Deployments.Count > 0)
+                {
+                    <button class="btn" disabled="@(Busy || c.Thumbprint is null)" title="Servers install the current version at their next contact, without waiting for their installation window" @onclick="InstallNowEverywhere">⚡ Install now everywhere</button>
+                }
                 @if (c.Enabled)
                 {
                     <button class="btn" disabled="@Busy" @onclick="() => SetEnabled(false)">Disable</button>
@@ -41,6 +51,80 @@
         </div>
     }
 
+    @if (panel == Panel.Replace)
+    {
+        <div class="card">
+            <h3>Replace with a new certificate</h3>
+            <p class="muted">
+                Upload the certificate renewed by its CA, or one from another CA. It keeps this certificate's identity: every server
+                allowed to receive it installs it (in its installation window, or at once with <em>Install now</em>).
+                @if (c.Source == "Acme")
+                {
+                    <strong> This certificate will no longer be renewed through ACME;</strong> <span>you can switch back to ACME later.</span>
+                }
+            </p>
+            <UploadCertificate ReplacingId="c.Id" ReplacingNames="c.DnsNames" OnDone="Replaced" OnCancel="() => Show(Panel.None)" />
+        </div>
+    }
+
+    @if (panel == Panel.Export)
+    {
+        <div class="card">
+            <h3>Export</h3>
+            <div class="tabs" role="tablist">
+                <button type="button" class="tab @(exportFormat == "pfx" ? "active" : "")" @onclick='() => exportFormat = "pfx"'>PFX (with key)</button>
+                <button type="button" class="tab @(exportFormat == "pem" ? "active" : "")" @onclick='() => exportFormat = "pem"'>PEM files (with key)</button>
+                <button type="button" class="tab @(exportFormat == "certificate" ? "active" : "")" @onclick='() => exportFormat = "certificate"'>Certificate only</button>
+            </div>
+            @if (exportFormat == "pfx")
+            {
+                <div class="grid two">
+                    <div class="field">
+                        <label>Password for the PFX file</label>
+                        <input type="password" autocomplete="new-password" @bind="exportPassword" />
+                        <div class="hint">At least 8 characters. Needed to import the file.</div>
+                    </div>
+                    <div class="field">
+                        <label class="checkbox"><input type="checkbox" @bind="exportLegacy" /> Compatible with old systems (Windows Server 2016 and older)</label>
+                    </div>
+                </div>
+            }
+            else if (exportFormat == "pem")
+            {
+                <p class="small muted">A ZIP with the certificate, the chain, the full chain and the private key (not encrypted).</p>
+            }
+            else
+            {
+                <p class="small muted">The certificate and its chain in PEM format, without the private key.</p>
+            }
+            @if (exportFormat != "certificate")
+            {
+                <div class="alert warn">The file contains the private key: whoever has it can impersonate these sites. The export is recorded in the audit log.</div>
+            }
+            <div class="btn-row">
+                <button class="btn primary" disabled="@Busy" @onclick="Export">Download</button>
+                <button class="btn" @onclick="() => Show(Panel.None)">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (c.Source == "Manual" && IsAdmin && accounts.Count > 0)
+    {
+        <details class="card details-toggle">
+            <summary>Issue and renew it through ACME instead</summary>
+            <p class="small muted">EasyCert requests a new certificate for the same names at once and renews it from then on. The names' domains must be on the Domains page.</p>
+            <div class="btn-row">
+                <select @bind="acmeAccount" style="min-width:260px">
+                    @foreach (var a in accounts)
+                    {
+                        <option value="@a.Id">@a.Name</option>
+                    }
+                </select>
+                <button class="btn" disabled="@Busy" @onclick="UseAcme">Switch to ACME</button>
+            </div>
+        </details>
+    }
+
     @if (c.LastError is not null)
     {
         <div class="alert error"><strong>Last attempt failed</strong> (<Time Value="c.LastAttemptAt" />): @c.LastError</div>
@@ -48,9 +132,18 @@
 
     <div class="grid kpis">
         <div class="kpi"><div class="label">Expires</div><div class="value" style="font-size:1.1rem"><Expiry NotAfter="c.NotAfter" /></div></div>
-        <div class="kpi"><div class="label">Certificate authority</div><div class="value" style="font-size:1.1rem">@c.CaAccountName</div></div>
-        <div class="kpi"><div class="label">Key</div><div class="value" style="font-size:1.1rem">@c.KeyAlgorithm</div></div>
-        <div class="kpi"><div class="label">Renewal</div><div class="value" style="font-size:1.1rem">@(c.RenewBeforeDays == 0 ? "automatic" : $"{c.RenewBeforeDays} days before")</div><div class="sub">next check <Time Value="c.NextAttemptAt" Empty="—" /></div></div>
+        @if (c.Source == "Manual")
+        {
+            <div class="kpi"><div class="label">Source</div><div class="value" style="font-size:1.1rem">Uploaded</div><div class="sub">@c.Issuer</div></div>
+            <div class="kpi"><div class="label">Key</div><div class="value" style="font-size:1.1rem">@c.KeyAlgorithm</div></div>
+            <div class="kpi"><div class="label">Renewal</div><div class="value" style="font-size:1.1rem">by upload</div><div class="sub">Replace with the renewed certificate before it expires</div></div>
+        }
+        else
+        {
+            <div class="kpi"><div class="label">Certificate authority</div><div class="value" style="font-size:1.1rem">@c.CaAccountName</div><div class="sub">ACME</div></div>
+            <div class="kpi"><div class="label">Key</div><div class="value" style="font-size:1.1rem">@c.KeyAlgorithm</div></div>
+            <div class="kpi"><div class="label">Renewal</div><div class="value" style="font-size:1.1rem">@(c.RenewBeforeDays == 0 ? "automatic" : $"{c.RenewBeforeDays} days before")</div><div class="sub">next check <Time Value="c.NextAttemptAt" Empty="—" /></div></div>
+        }
     </div>
 
     <div class="card">
@@ -64,7 +157,7 @@
         else
         {
             <table class="table">
-                <thead><tr><th>Server</th><th>Installed on the server at</th><th>Status</th><th>Last report</th><th></th></tr></thead>
+                <thead><tr><th>Server</th><th>Installed on the server at</th><th>Status</th><th>Installation window</th><th>Last report</th><th></th></tr></thead>
                 <tbody>
                     @foreach (var dep in detail.Deployments)
                     {
@@ -81,10 +174,15 @@
                                 }
                             </td>
                             <td><GrantStatus Grant="dep" /></td>
+                            <td class="small">@(dep.InstallWindow ?? "as soon as received")</td>
                             <td class="small"><Time Value="dep.LastResultAt" /></td>
                             <td class="actions">
                                 @if (IsAdmin)
                                 {
+                                    @if (!dep.UpToDate && dep.Configured && dep.InstallNowRequestedAt is null)
+                                    {
+                                        <button class="btn small" disabled="@Busy" title="Install at the next contact, without waiting for the installation window" @onclick="() => InstallNow(dep.Id)">⚡ Install now</button>
+                                    }
                                     <button class="btn small" disabled="@Busy" @onclick="() => RemoveDeployment(dep.Id)">Remove</button>
                                 }
                             </td>
@@ -119,7 +217,7 @@
     </div>
 
     <div class="card">
-        <h3>Issued versions</h3>
+        <h3>Versions</h3>
         @if (detail.Versions.Count == 0)
         {
             <p class="empty">Not issued yet.</p>
@@ -127,7 +225,7 @@
         else
         {
             <table class="table">
-                <thead><tr><th>Issued</th><th>Valid until</th><th>Issuer</th><th>Thumbprint (SHA-1)</th></tr></thead>
+                <thead><tr><th>Valid from</th><th>Valid until</th><th>Issuer</th><th>Source</th><th>Thumbprint (SHA-1)</th></tr></thead>
                 <tbody>
                     @foreach (var v in detail.Versions)
                     {
@@ -135,6 +233,7 @@
                             <td class="small">@v.NotBefore.ToString("yyyy-MM-dd HH:mm")</td>
                             <td class="small">@v.NotAfter.ToString("yyyy-MM-dd HH:mm")@if (v.Thumbprint == c.Thumbprint) { <span class="badge ok" style="margin-left:.4rem">current</span> }</td>
                             <td class="small">@v.Issuer</td>
+                            <td class="small">@(v.Source == "Manual" ? $"uploaded by {v.UploadedBy} on {v.CreatedAt:yyyy-MM-dd}" : "ACME")</td>
                             <td><code class="small">@v.Thumbprint</code></td>
                         </tr>
                     }
@@ -151,8 +250,16 @@ else if (Error is null)
 @code {
     [Parameter] public Guid Id { get; set; }
 
+    private enum Panel { None, Replace, Export }
+
     private CertificateDetailDto? detail;
     private List<AgentDto> agents = [];
+    private List<CaAccountDto> accounts = [];
+    private Panel panel;
+    private string exportFormat = "pfx";
+    private string? exportPassword;
+    private bool exportLegacy;
+    private Guid acmeAccount;
     private bool confirmDelete;
     private string? selection;
 
@@ -166,8 +273,51 @@ else if (Error is null)
         if (IsAdmin)
         {
             agents = await Core.AgentsAsync();
+            accounts = await Core.CaAccountsAsync();
+            if (acmeAccount == Guid.Empty && accounts.Count > 0)
+            {
+                acmeAccount = detail.Certificate.CaAccountId is { } current && accounts.Any(a => a.Id == current) ? current : accounts[0].Id;
+            }
         }
     }
+
+    private void Show(Panel p)
+    {
+        panel = panel == p ? Panel.None : p;
+        Error = Notice = null;
+    }
+
+    private async Task Replaced(CertificateDto c)
+    {
+        panel = Panel.None;
+        Notice = "Replaced: every server allowed to receive it installs the new version.";
+        await ReloadAsync();
+    }
+
+    private async Task Export()
+    {
+        ExportedFile? file = null;
+        if (await ActAsync(async () => file = await Core.ExportCertificateAsync(Id, new ExportCertificateRequest(exportFormat, exportPassword, exportLegacy)), reload: false) && file is not null)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("easycertDownload", file.FileName, file.ContentType, file.Content);
+                exportPassword = null;
+                panel = Panel.None;
+                Notice = $"Exported {file.FileName}.";
+            }
+            catch (JSException ex)
+            {
+                Error = $"The browser could not save the file: {ex.Message}";
+            }
+        }
+    }
+
+    private Task InstallNow(Guid deployment) => ActAsync(() => Core.InstallNowOnServerAsync(deployment), "Requested: the server installs it at its next contact (within a minute or two).");
+
+    private Task InstallNowEverywhere() => ActAsync(() => Core.InstallNowAsync(Id), "Requested: every server installs the current version at its next contact.");
+
+    private Task UseAcme() => ActAsync(() => Core.UseAcmeAsync(Id, new UseAcmeRequest(acmeAccount, null)), "Switched to ACME: a new certificate is being requested.");
 
     private Task Renew() => ActAsync(() => Core.RenewCertificateAsync(Id), "Renewal requested: it runs in the background, refresh in a minute.");
 

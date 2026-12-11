@@ -77,7 +77,7 @@ switch (command)
     {
         var config = ConfigFile.Load(AgentPaths.ResolveConfigFile(Arg("--config")));
         var registry = InstallerRegistry.CreateDefault(new CommandRunner(NullLogger<CommandRunner>.Instance));
-        var setup = new ConsoleSetup(config, registry, Console.In, Console.Out);
+        var setup = new ConsoleSetup(config, registry, Console.In, Console.Out) { Colors = ConsoleSetup.TerminalSupportsColors };
         try
         {
             if (command == "check-config")

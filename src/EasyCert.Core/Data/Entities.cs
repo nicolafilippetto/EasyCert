@@ -52,12 +52,25 @@ public enum CertificateStatus
     Disabled,
 }
 
+/// <summary>Where a certificate's versions come from.</summary>
+public enum CertificateSource
+{
+    /// <summary>Issued and renewed automatically through ACME.</summary>
+    Acme,
+
+    /// <summary>Obtained elsewhere (commercial CA, internal PKI) and uploaded; replaced by uploading the next one.</summary>
+    Manual,
+}
+
 public sealed class ManagedCertificate
 {
     public Guid Id { get; set; } = Guid.CreateVersion7();
     public string Name { get; set; } = "";
     public List<string> DnsNames { get; set; } = [];
-    public Guid CaAccountId { get; set; }
+    public CertificateSource Source { get; set; }
+
+    /// <summary>The ACME account; kept for uploaded certificates that were issued through ACME before.</summary>
+    public Guid? CaAccountId { get; set; }
     public CaAccount? CaAccount { get; set; }
     public string KeyAlgorithm { get; set; } = "";
 
@@ -91,6 +104,10 @@ public sealed class CertificateVersion
     public DateTimeOffset NotAfter { get; set; }
     public string FullChainPem { get; set; } = "";
     public string PrivateKeyProtected { get; set; } = "";
+    public CertificateSource Source { get; set; }
+
+    /// <summary>Who uploaded this version (uploaded certificates only).</summary>
+    public string? UploadedBy { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -147,6 +164,14 @@ public sealed class Deployment
     public string? LastMessage { get; set; }
     public DateTimeOffset? LastResultAt { get; set; }
     public string? FailureAlertedThumbprint { get; set; }
+
+    /// <summary>"Install now" from the portal: the agent installs at once, outside its installation window.</summary>
+    public DateTimeOffset? InstallNowRequestedAt { get; set; }
+    public string? InstallNowRequestedBy { get; set; }
+
+    /// <summary>A newer version the agent has received and will install in its window, and when.</summary>
+    public string? PendingThumbprint { get; set; }
+    public DateTimeOffset? ScheduledAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

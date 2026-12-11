@@ -191,4 +191,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" release/* --repo "$REPO" --title "EasyCert $TAG" --generate-notes --verify-tag
+        run: |
+          # A release created by hand for the tag (Releases → Draft a new release) gets the files added.
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" release/* --repo "$REPO" --title "EasyCert $TAG" --generate-notes --verify-tag
+          fi

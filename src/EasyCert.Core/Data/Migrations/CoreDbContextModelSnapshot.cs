@@ -15,7 +15,7 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210210839_CertificateGrants";
+    public override string LastMigrationId => "20261211082836_UploadedCertificatesAndInstallWindows";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -207,8 +207,15 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Thumbprint")
                     .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("UploadedBy")
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
@@ -236,6 +243,12 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("FailureAlertedThumbprint")
                     .HasColumnType("TEXT");
 
+                b.Property<long?>("InstallNowRequestedAt")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("InstallNowRequestedBy")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("InstalledThumbprint")
                     .HasColumnType("TEXT");
 
@@ -249,6 +262,12 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<bool?>("LastSuccess")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("PendingThumbprint")
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("ScheduledAt")
                     .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
@@ -351,7 +370,7 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
 
-                b.Property<Guid>("CaAccountId")
+                b.Property<Guid?>("CaAccountId")
                     .HasColumnType("TEXT");
 
                 b.Property<int>("ConsecutiveFailures")
@@ -392,6 +411,10 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("RenewBeforeDays")
                     .HasColumnType("INTEGER");
+
+                b.Property<string>("Source")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Status")
                     .IsRequired()
@@ -492,8 +515,7 @@ partial class CoreDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("EasyCert.Core.Data.CaAccount", "CaAccount")
                     .WithMany()
                     .HasForeignKey("CaAccountId")
-                    .OnDelete(DeleteBehavior.Restrict)
-                    .IsRequired();
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.HasOne("EasyCert.Core.Data.CertificateVersion", "CurrentVersion")
                     .WithMany()

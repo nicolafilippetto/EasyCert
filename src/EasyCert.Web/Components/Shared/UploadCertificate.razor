@@ -1,0 +1,177 @@
+@* Upload of a certificate obtained elsewhere: a new certificate, or a new version of an existing one (Replace). *@
+@inherits PortalPage
+
+<Messages Error="@Error" Notice="@Notice" />
+
+<div class="upload">
+    <div class="tabs" role="tablist">
+        <button type="button" class="tab @(pfx ? "active" : "")" @onclick="() => SetKind(true)">PFX / P12 file</button>
+        <button type="button" class="tab @(!pfx ? "active" : "")" @onclick="() => SetKind(false)">Certificate + key (CRT / KEY)</button>
+    </div>
+
+    <div class="grid two">
+        @if (pfx)
+        {
+            <div class="field">
+                <label>PFX file</label>
+                <InputFile OnChange="e => Read(e, f => files.Pfx = f)" accept=".pfx,.p12" />
+                <div class="hint">Certificate, private key and usually the chain, in one file.</div>
+            </div>
+            <div class="field">
+                <label>PFX password</label>
+                <input type="password" autocomplete="off" @bind="pfxPassword" />
+            </div>
+        }
+        else
+        {
+            <div class="field">
+                <label>Certificate</label>
+                <InputFile OnChange="e => Read(e, f => files.Certificate = f)" accept=".crt,.cer,.pem,.der,.p7b" />
+                <div class="hint">.crt, .cer or .pem (PEM or DER). It may already contain the chain.</div>
+            </div>
+            <div class="field">
+                <label>Private key</label>
+                <InputFile OnChange="e => Read(e, f => files.PrivateKey = f)" accept=".key,.pem" />
+                <div class="hint">The .key file created with the certificate request.</div>
+            </div>
+            <div class="field">
+                <label>Chain (intermediate certificates) <span class="muted">— optional</span></label>
+                <InputFile OnChange="e => Read(e, f => files.Chain = f)" accept=".crt,.cer,.pem,.p7b" />
+                <div class="hint">The CA bundle supplied with the certificate, if it is a separate file.</div>
+            </div>
+            <div class="field">
+                <label>Key password <span class="muted">— only if the key is encrypted</span></label>
+                <input type="password" autocomplete="off" @bind="keyPassword" />
+            </div>
+        }
+        @if (ReplacingId is null)
+        {
+            <div class="field">
+                <label>Name <span class="muted">— optional</span></label>
+                <input @bind="name" placeholder="@(preview?.SuggestedName ?? "the first DNS name")" />
+                <div class="hint">Servers refer to the certificate by this name.</div>
+            </div>
+        }
+    </div>
+
+    <div class="btn-row">
+        <button class="btn" type="button" disabled="@(Busy || !HasFiles)" @onclick="Check">Check files</button>
+        @if (OnCancel.HasDelegate)
+        {
+            <button class="btn" type="button" @onclick="() => OnCancel.InvokeAsync()">Cancel</button>
+        }
+    </div>
+
+    @if (preview is { } p)
+    {
+        <div class="preview">
+            <h4>@string.Join(", ", p.DnsNames)</h4>
+            <dl class="facts">
+                <dt>Issued by</dt><dd>@p.Issuer</dd>
+                <dt>Valid</dt><dd>@p.NotBefore.ToString("yyyy-MM-dd") → <strong>@p.NotAfter.ToString("yyyy-MM-dd")</strong> (@((int)(p.NotAfter - DateTimeOffset.UtcNow).TotalDays) days left)</dd>
+                <dt>Key</dt><dd>@p.KeyAlgorithm</dd>
+                <dt>Chain</dt><dd>@(p.ChainLength == 0 ? "none" : $"{p.ChainLength} intermediate certificate(s)")</dd>
+                <dt>Thumbprint</dt><dd><code class="small">@p.Thumbprint</code></dd>
+            </dl>
+            @foreach (var w in p.Warnings)
+            {
+                <div class="alert warn">@w</div>
+            }
+            @if (p.NamesChanged)
+            {
+                <label class="checkbox alert warn">
+                    <input type="checkbox" @bind="acceptNames" />
+                    The DNS names are different from the current ones (@string.Join(", ", ReplacingNames ?? [])). Replace anyway.
+                </label>
+            }
+            <div class="btn-row">
+                <button class="btn primary" type="button" disabled="@(Busy || (p.NamesChanged && !acceptNames))" @onclick="Save">
+                    @(ReplacingId is null ? "Add certificate" : "Replace on every server")
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>The certificate to replace; null adds a new certificate.</summary>
+    [Parameter] public Guid? ReplacingId { get; set; }
+
+    [Parameter] public IReadOnlyList<string>? ReplacingNames { get; set; }
+
+    [Parameter] public EventCallback<CertificateDto> OnDone { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private const long MaxFileBytes = 256 * 1024;
+
+    private bool pfx = true;
+    private string? pfxPassword;
+    private string? keyPassword;
+    private string? name;
+    private bool acceptNames;
+    private UploadPreviewDto? preview;
+    private Files files = new();
+
+    private bool HasFiles => pfx ? files.Pfx is not null : files.Certificate is not null && files.PrivateKey is not null;
+
+    private void SetKind(bool usePfx)
+    {
+        pfx = usePfx;
+        files = new();
+        preview = null;
+        Error = null;
+    }
+
+    private async Task Read(InputFileChangeEventArgs e, Action<string> set)
+    {
+        preview = null;
+        Error = null;
+        try
+        {
+            using var ms = new MemoryStream();
+            await using (var stream = e.File.OpenReadStream(MaxFileBytes))
+            {
+                await stream.CopyToAsync(ms);
+            }
+
+            set(Convert.ToBase64String(ms.ToArray()));
+        }
+        catch (IOException)
+        {
+            Error = $"{e.File.Name} is too large to be a certificate or a key.";
+        }
+    }
+
+    private UploadCertificateRequest Request() => pfx
+        ? new(name, files.Pfx, pfxPassword, null, null, null, null, acceptNames)
+        : new(name, null, null, files.Certificate, files.PrivateKey, keyPassword, files.Chain, acceptNames);
+
+    private Task Check() => ActAsync(async () =>
+    {
+        acceptNames = false;
+        preview = await Core.PreviewUploadAsync(Request(), ReplacingId);
+    }, reload: false);
+
+    private async Task Save()
+    {
+        CertificateDto? saved = null;
+        if (await ActAsync(async () => saved = ReplacingId is { } id
+            ? await Core.ReplaceCertificateAsync(id, Request())
+            : await Core.UploadCertificateAsync(Request()), reload: false) && saved is not null)
+        {
+            files = new();
+            preview = null;
+            pfxPassword = keyPassword = null;
+            await OnDone.InvokeAsync(saved);
+        }
+    }
+
+    private sealed class Files
+    {
+        public string? Pfx { get; set; }
+        public string? Certificate { get; set; }
+        public string? PrivateKey { get; set; }
+        public string? Chain { get; set; }
+    }
+}

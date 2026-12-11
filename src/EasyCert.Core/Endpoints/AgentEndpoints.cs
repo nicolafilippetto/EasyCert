@@ -118,7 +118,10 @@ public static partial class AgentEndpoints
         agent.Hostname = Clean(req.Hostname, 255);
         agent.Os = Clean(req.OsDescription, 255);
         var configured = (req.Configured ?? []).Take(200)
-            .Select(c => new ConfiguredCertificate(Clean(c.CertificateName, 100), (c.Targets ?? []).Take(20).Select(t => Clean(t, 300)).ToList()))
+            .Select(c => new ConfiguredCertificate(
+                Clean(c.CertificateName, 100),
+                (c.Targets ?? []).Take(20).Select(t => Clean(t, 300)).ToList(),
+                c.InstallWindow is null ? null : Clean(c.InstallWindow, 100)))
             .ToList();
         agent.ConfiguredJson = JsonSerializer.Serialize(configured, AgentApi.Json);
 
@@ -147,13 +150,39 @@ public static partial class AgentEndpoints
                 d.InstalledThumbprint = d.LastReportedThumbprint;
                 d.FailureAlertedThumbprint = null;
             }
+
+            // "Install now" is done once the agent has answered it (installed, or failed and said why).
+            if (d.InstallNowRequestedAt is not null && report.InstallNowRequestedAt == d.InstallNowRequestedAt)
+            {
+                d.InstallNowRequestedAt = null;
+                d.InstallNowRequestedBy = null;
+            }
+        }
+
+        // ... or when the current version is installed anyway.
+        foreach (var d in deployments.Where(d => d.InstallNowRequestedAt is not null && d.Certificate?.CurrentVersion is { } v
+            && string.Equals(v.Thumbprint, d.InstalledThumbprint, StringComparison.OrdinalIgnoreCase)))
+        {
+            d.InstallNowRequestedAt = null;
+            d.InstallNowRequestedBy = null;
+        }
+
+        // What the agent will install in its window: the full list each time, so anything missing is no longer scheduled.
+        var scheduled = (req.Scheduled ?? []).Take(500).ToList();
+        foreach (var d in deployments)
+        {
+            var s = scheduled.FirstOrDefault(x => x.GrantId == d.Id);
+            d.PendingThumbprint = s is null ? null : Clean(s.Thumbprint, 64);
+            d.ScheduledAt = s?.At;
         }
 
         await db.SaveChangesAsync(ct);
 
         var grants = deployments
             .Where(d => d.Certificate?.CurrentVersion is not null && d.Certificate.Enabled)
-            .Select(d => new CertificateGrant(d.Id, d.CertificateId, d.Certificate!.Name, d.Certificate.CurrentVersion!.Thumbprint, d.Certificate.DnsNames, d.Certificate.CurrentVersion.NotAfter))
+            .Select(d => new CertificateGrant(
+                d.Id, d.CertificateId, d.Certificate!.Name, d.Certificate.CurrentVersion!.Thumbprint, d.Certificate.DnsNames,
+                d.Certificate.CurrentVersion.NotAfter, d.InstallNowRequestedAt))
             .ToList();
         return Results.Ok(new HeartbeatResponse(AgentState.Approved, grants, options.Value.AgentEndpoint.PollSeconds, FindUpdate(options.Value, agent.Version)));
     }

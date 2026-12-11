@@ -42,7 +42,7 @@ public sealed class RenewalWorker(IServiceScopeFactory scopes, IOptionsMonitor<C
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
         var now = DateTimeOffset.UtcNow;
-        var candidates = await db.Certificates.Include(c => c.CurrentVersion).Where(c => c.Enabled).AsNoTracking().ToListAsync(ct);
+        var candidates = await db.Certificates.Include(c => c.CurrentVersion).Where(c => c.Enabled && c.Source == CertificateSource.Acme).AsNoTracking().ToListAsync(ct);
         foreach (var cert in candidates.Where(c => RenewalPolicy.IsDue(c, now)))
         {
             using var inner = scopes.CreateScope();
@@ -94,7 +94,9 @@ public sealed class AlertWorker(IServiceScopeFactory scopes, ILogger<AlertWorker
             await alerts.RaiseAsync(
                 $"expiry:{cert.CurrentVersionId}:{threshold}",
                 subject,
-                $"Certificate \"{cert.Name}\" ({string.Join(", ", cert.DnsNames)}) expires on {cert.CurrentVersion.NotAfter:yyyy-MM-dd HH:mm} UTC.\nStatus: {cert.Status}. Last error: {cert.LastError ?? "none"}.",
+                cert.Source == CertificateSource.Manual
+                    ? $"Certificate \"{cert.Name}\" ({string.Join(", ", cert.DnsNames)}) expires on {cert.CurrentVersion.NotAfter:yyyy-MM-dd HH:mm} UTC.\nIt was uploaded, so EasyCert cannot renew it: get the new certificate from its CA ({cert.CurrentVersion.Issuer}) and upload it with Replace on the certificate's page. Every server it is granted to will install it."
+                    : $"Certificate \"{cert.Name}\" ({string.Join(", ", cert.DnsNames)}) expires on {cert.CurrentVersion.NotAfter:yyyy-MM-dd HH:mm} UTC.\nStatus: {cert.Status}. Last error: {cert.LastError ?? "none"}.",
                 TimeSpan.FromDays(365),
                 ct);
         }

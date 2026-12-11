@@ -6,9 +6,11 @@
 #      under a prefix instead of as root) and approves it,
 #   3. issues a certificate with dns-01 through acme-dns, allows it to the server, chooses with
 #      "easycert-agent setup" where it goes, and checks the agent installs it,
-#   4. forces a renewal and checks the agent installs the new certificate.
+#   4. forces a renewal and checks the agent installs the new certificate,
+#   5. uploads a certificate from another CA, replaces it (it waits for the server's installation
+#      window until "Install now"), and exports it.
 #
-#   5. (PORTAL_UI=1, or auto when Playwright is installed) drives the portal in Chromium with a
+#   6. (PORTAL_UI=1, or auto when Playwright is installed) drives the portal in Chromium with a
 #      virtual passkey: break-glass sign-in, invitation, passkey registration and sign-in.
 #
 # Needs: dotnet, jq, curl, and these binaries in $TOOLS (default /opt/tools):
@@ -36,6 +38,7 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'echo "FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 step() { echo; echo "==> $*"; }
 start() { local name=$1; shift; "$@" >"$WORK/$name.log" 2>&1 & PIDS+=($!); }
@@ -198,6 +201,83 @@ wait_for "renewal" "api GET /certificates/$CERT_ID | jq -e '.certificate.thumbpr
 THUMB2="$(api GET "/certificates/$CERT_ID" | jq -r .certificate.thumbprint)"
 wait_for "re-installation" "test -f '$WEB/reloaded-$THUMB2'"
 wait_for "report" "api GET /certificates/$CERT_ID | jq -e '.deployments[0].upToDate == true'"
+
+step "Uploading a certificate obtained elsewhere (CRT + KEY + chain)"
+PKI="$WORK/pki"; mkdir -p "$PKI"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$PKI/ca.key" -out "$PKI/ca.crt" -subj "/CN=E2E Other CA" -days 30 \
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$PKI/int.key" -out "$PKI/int.csr" -subj "/CN=E2E Other Intermediate" 2>/dev/null
+printf 'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' >"$PKI/int.ext"
+openssl x509 -req -in "$PKI/int.csr" -CA "$PKI/ca.crt" -CAkey "$PKI/ca.key" -CAcreateserial -out "$PKI/int.crt" -days 30 -extfile "$PKI/int.ext" 2>/dev/null
+leaf() { # leaf <file name> <dns name>
+  openssl req -newkey rsa:2048 -nodes -keyout "$PKI/$1.key" -out "$PKI/$1.csr" -subj "/CN=$2" 2>/dev/null
+  printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n' "$2" >"$PKI/$1.ext"
+  openssl x509 -req -in "$PKI/$1.csr" -CA "$PKI/int.crt" -CAkey "$PKI/int.key" -CAcreateserial -out "$PKI/$1.crt" -days 20 -extfile "$PKI/$1.ext" 2>/dev/null
+}
+thumbprint() { openssl x509 -in "$1" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :; }
+b64() { base64 -w0 "$1"; }
+code() { local method=$1 path=$2; shift 2; curl -s -o /dev/null -w '%{http_code}' -X "$method" -H "Authorization: Bearer $TOKEN" -H "X-EasyCert-Actor: e2e" -H "Content-Type: application/json" "http://127.0.0.1:18080/api/admin$path" "$@"; }
+leaf v1 other.e2e.test; leaf v2 other.e2e.test; leaf wrong different.e2e.test
+cat "$PKI/v1.crt" "$PKI/int.crt" >"$PKI/v1-with-chain.crt"
+jq -n --arg c "$(b64 "$PKI/v1.crt")" --arg k "$(b64 "$PKI/v1.key")" --arg ch "$(b64 "$PKI/int.crt")" \
+  '{certificate:$c, privateKey:$k, chain:$ch}' >"$PKI/v1.json"
+PREVIEW="$(api POST /certificates/upload/preview --data @"$PKI/v1.json")"
+jq -e '.dnsNames == ["other.e2e.test"] and .chainLength == 1 and (.warnings | length == 0) and .suggestedName == "other.e2e.test"' <<<"$PREVIEW" >/dev/null \
+  || { echo "Unexpected preview ($(openssl version)): $PREVIEW" >&2; false; }
+THUMB_A="$(thumbprint "$PKI/v1.crt")"
+[[ "$(jq -r .thumbprint <<<"$PREVIEW")" == "$THUMB_A" ]]
+# A key that is not the certificate's is refused.
+jq --arg k "$(b64 "$PKI/v2.key")" '.privateKey = $k' "$PKI/v1.json" >"$PKI/mismatch.json"
+[[ "$(code POST /certificates/upload --data @"$PKI/mismatch.json")" == 400 ]]
+OTHER="$(jq '.name = "other"' "$PKI/v1.json" | api POST /certificates/upload --data @-)"
+OTHER_ID="$(jq -r .id <<<"$OTHER")"
+jq -e '.source == "Manual" and .caAccountId == null' <<<"$OTHER" >/dev/null
+[[ "$(code POST /certificates/upload --data @<(jq '.name = "other"' "$PKI/v1.json"))" == 400 ]]   # name taken
+[[ "$(code POST "/certificates/$OTHER_ID/renew")" == 400 ]]   # no ACME renewal for uploads
+api POST /deployments -d "{\"agentId\":\"$AGENT_ID\",\"certificateId\":\"$OTHER_ID\"}" >/dev/null
+OTHER_DEPLOYMENT="$(api GET "/certificates/$OTHER_ID" | jq -r '.deployments[0].id')"
+WEB2="$WORK/agent/out/other"
+wait_for "grant known to the agent" "jq -e '.grants | length == 2' '$WORK/agent/var/lib/easycert-agent/state.json'"
+printf '%s\n' 2 a 1 "$WEB2" all "" "" "/usr/bin/touch $WEB2/reloaded-{thumbprint}" b q | "$AGENT" setup --config "$AGENT_CONFIG" >"$WORK/setup-other.log"
+wait_for "installation of the uploaded certificate" "test -f '$WEB2/reloaded-$THUMB_A'"
+openssl verify -CAfile "$PKI/ca.crt" -untrusted "$WEB2/chain.pem" "$WEB2/cert.pem" >/dev/null
+wait_for "report" "api GET /certificates/$OTHER_ID | jq -e '.deployments[0].upToDate == true'"
+
+step "Installation window: a replacement waits for it, Install now skips it"
+CLOSED="daily $(date -d '+12 hours' +%H):00-$(date -d '+13 hours' +%H):00"
+printf '%s\n' w "$CLOSED" q | "$AGENT" setup --config "$AGENT_CONFIG" >"$WORK/setup-window.log"
+grep -q "Saved: new versions are installed $CLOSED" "$WORK/setup-window.log"
+wait_for "window shown in the portal" "api GET /certificates/$OTHER_ID | jq -e --arg w '$CLOSED' '.deployments[0].installWindow == \$w'"
+# Different names need a confirmation.
+jq -n --arg c "$(b64 "$PKI/wrong.crt")" --arg k "$(b64 "$PKI/wrong.key")" '{certificate:$c, privateKey:$k}' >"$PKI/wrong.json"
+[[ "$(code POST "/certificates/$OTHER_ID/replace" --data @"$PKI/wrong.json")" == 409 ]]
+# The renewed certificate, this time as a PFX file.
+openssl pkcs12 -export -inkey "$PKI/v2.key" -in "$PKI/v2.crt" -certfile "$PKI/int.crt" -passout pass:pfx-pass-123 -out "$PKI/v2.pfx" 2>/dev/null
+THUMB_B="$(thumbprint "$PKI/v2.crt")"
+jq -n --arg p "$(b64 "$PKI/v2.pfx")" '{pfx:$p, pfxPassword:"pfx-pass-123"}' | api POST "/certificates/$OTHER_ID/replace" --data @- \
+  | jq -e --arg t "$THUMB_B" '.thumbprint == $t and .id != null' >/dev/null
+[[ "$(api GET "/certificates/$OTHER_ID" | jq -r .certificate.id)" == "$OTHER_ID" ]]
+wait_for "new version scheduled" "api GET /certificates/$OTHER_ID | jq -e '.deployments[0].scheduledAt != null'"
+"$AGENT" status --config "$AGENT_CONFIG" | grep -q "waits for the installation window"
+sleep 5
+test ! -f "$WEB2/reloaded-$THUMB_B"
+api POST "/deployments/$OTHER_DEPLOYMENT/install-now" >/dev/null
+api GET "/certificates/$OTHER_ID" | jq -e '.deployments[0].installNowRequestedAt != null' >/dev/null
+wait_for "installation on request" "test -f '$WEB2/reloaded-$THUMB_B'"
+wait_for "report" "api GET /certificates/$OTHER_ID | jq -e '.deployments[0].upToDate == true and .deployments[0].installNowRequestedAt == null and .deployments[0].scheduledAt == null'"
+printf '%s\n' w immediate q | "$AGENT" setup --config "$AGENT_CONFIG" >/dev/null
+
+step "Exporting a certificate"
+[[ "$(code POST "/certificates/$OTHER_ID/export" -d '{"format":"pfx","password":"short"}')" == 400 ]]
+api POST "/certificates/$OTHER_ID/export" -d '{"format":"pfx","password":"export-pass-123"}' | jq -r .content | base64 -d >"$PKI/export.pfx"
+openssl pkcs12 -in "$PKI/export.pfx" -passin pass:export-pass-123 -clcerts -nokeys 2>/dev/null | openssl x509 -noout -fingerprint -sha1 | tr -d : | grep -q "$THUMB_B"
+api POST "/certificates/$OTHER_ID/export" -d '{"format":"pem"}' | jq -r .content | base64 -d >"$PKI/export.zip"
+for f in other.crt other.chain.crt other.fullchain.crt other.key; do grep -aq "$f" "$PKI/export.zip"; done
+api POST "/certificates/$OTHER_ID/export" -d '{"format":"certificate"}' | jq -e '.fileName | endswith(".crt")' >/dev/null
+for action in certificate.uploaded certificate.replaced certificate.exported deployment.install-now; do
+  api GET /audit | jq -e --arg a "$action" 'map(.action) | index($a) != null' >/dev/null || { echo "Missing audit entry $action" >&2; exit 1; }
+done
+export UPLOAD_CERT="$PKI/v1.crt" UPLOAD_KEY="$PKI/v1.key" UPLOAD_CHAIN="$PKI/int.crt"
 
 PORTAL_UI="${PORTAL_UI:-auto}"
 if [[ "$PORTAL_UI" == auto ]]; then

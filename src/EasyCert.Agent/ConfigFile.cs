@@ -87,6 +87,38 @@ public sealed class ConfigFile
         Agent["CaFingerprint"] = caFingerprint;
     }
 
+    /// <summary>The server's installation window; null or empty = as soon as received.</summary>
+    public void SetInstallWindow(InstallWindow? window)
+    {
+        if (window is null)
+        {
+            Agent.Remove("InstallWindow");
+        }
+        else
+        {
+            Agent["InstallWindow"] = window.ToString();
+        }
+    }
+
+    /// <summary>A certificate's own window: <paramref name="useServerWindow"/> removes it; otherwise a window, or null for "immediate".</summary>
+    public void SetCertificateWindow(string certificateName, bool useServerWindow, InstallWindow? window)
+    {
+        var windows = Child(Agent, "InstallWindows", create: true)!;
+        var key = windows.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, certificateName, StringComparison.OrdinalIgnoreCase)) ?? certificateName;
+        if (useServerWindow)
+        {
+            windows.Remove(key);
+            if (windows.Count == 0)
+            {
+                Agent.Remove("InstallWindows");
+            }
+        }
+        else
+        {
+            windows[key] = window?.ToString() ?? InstallWindow.Immediate;
+        }
+    }
+
     public void SetStateDirectory(string? directory)
     {
         if (string.IsNullOrEmpty(directory))

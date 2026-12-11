@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ec-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f5bea"/>
+      <stop offset="1" stop-color="#16b8a0"/>
+    </linearGradient>
+    <linearGradient id="ec-mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f5bea"/>
+      <stop offset="1" stop-color="#109c88"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#ec-bg)"/>
+  <path d="M32 9.5 49.5 16v13.5c0 11.6-7.3 20.4-17.5 24.5C21.8 49.9 14.5 41.1 14.5 29.5V16Z" fill="#fff"/>
+  <path d="M23.5 31.5l6 6 11.5-12.5" fill="none" stroke="url(#ec-mark)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

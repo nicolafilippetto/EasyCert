@@ -20,7 +20,8 @@ public static class RenewalPolicy
 
     public static bool IsDue(ManagedCertificate cert, DateTimeOffset now)
     {
-        if (!cert.Enabled)
+        // Uploaded certificates are renewed by uploading the next version.
+        if (!cert.Enabled || cert.Source != CertificateSource.Acme)
         {
             return false;
         }

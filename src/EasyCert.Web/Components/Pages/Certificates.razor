@@ -5,19 +5,31 @@
 <div class="page-head">
     <div>
         <h1>Certificates</h1>
-        <p>Each certificate is issued over DNS-01 and renewed automatically, then pushed to the servers it is assigned to.</p>
+        <p>Every certificate has its own identity: issued and renewed automatically through ACME, or uploaded from any CA and replaced when the CA renews it. Servers always receive its current version.</p>
     </div>
     @if (IsAdmin)
     {
-        <button class="btn primary" @onclick="() => showForm = !showForm">+ New certificate</button>
+        <div class="btn-row">
+            <button class="btn primary" @onclick="() => { showForm = !showForm; showUpload = false; }">+ New ACME certificate</button>
+            <button class="btn" @onclick="() => { showUpload = !showUpload; showForm = false; }">⬆ Upload a certificate</button>
+        </div>
     }
 </div>
 <Messages Error="@Error" Notice="@Notice" />
 
+@if (showUpload)
+{
+    <div class="card">
+        <h3>Upload a certificate</h3>
+        <p class="muted">For certificates from a commercial or internal CA. EasyCert keeps the key encrypted, distributes the certificate to the servers you allow and warns before it expires; when the CA renews it, upload the new one with <em>Replace</em>.</p>
+        <UploadCertificate OnDone="Uploaded" OnCancel="() => showUpload = false" />
+    </div>
+}
+
 @if (showForm && meta is not null)
 {
     <div class="card">
-        <h3>New certificate</h3>
+        <h3>New ACME certificate</h3>
         @if (accounts.Count == 0)
         {
             <p>First <a href="ca-accounts">add a certificate authority</a>.</p>
@@ -89,7 +101,7 @@
     {
         <div class="field" style="max-width:320px"><input placeholder="Filter…" @bind="filter" @bind:event="oninput" /></div>
         <table class="table">
-            <thead><tr><th>Name</th><th>Status</th><th>Expires</th><th>CA</th><th>Key</th><th>Servers</th><th>Next attempt</th></tr></thead>
+            <thead><tr><th>Name</th><th>Status</th><th>Expires</th><th>Source</th><th>Key</th><th>Servers</th><th>Next renewal attempt</th></tr></thead>
             <tbody>
                 @foreach (var c in Filtered)
                 {
@@ -97,10 +109,19 @@
                         <td><a href="certificates/@c.Id"><strong>@c.Name</strong></a><div class="small muted">@string.Join(", ", c.DnsNames)</div></td>
                         <td><StatusBadge Status="@c.Status" />@if (c.LastError is not null) { <div class="small muted" title="@c.LastError">last attempt failed</div> }</td>
                         <td><Expiry NotAfter="c.NotAfter" /></td>
-                        <td>@c.CaAccountName</td>
+                        <td>
+                            @if (c.Source == "Manual")
+                            {
+                                <span class="chip upload">Uploaded</span><div class="small muted">@c.Issuer</div>
+                            }
+                            else
+                            {
+                                <span class="chip acme">ACME</span><div class="small muted">@c.CaAccountName</div>
+                            }
+                        </td>
                         <td><span class="chip">@c.KeyAlgorithm</span></td>
                         <td>@c.DeploymentCount</td>
-                        <td class="small"><Time Value="c.NextAttemptAt" Empty="—" /></td>
+                        <td class="small">@if (c.Source == "Manual") { <span class="muted">by upload</span> } else { <Time Value="c.NextAttemptAt" Empty="—" /> }</td>
                     </tr>
                 }
             </tbody>
@@ -114,6 +135,7 @@
     private List<DomainDto> domains = [];
     private MetaInfo? meta;
     private bool showForm;
+    private bool showUpload;
     private string filter = "";
     private FormModel form = new();
 
@@ -149,6 +171,10 @@
             form = new() { CaAccountId = form.CaAccountId, KeyAlgorithm = form.KeyAlgorithm };
         }
     }
+
+    [Inject] private NavigationManager Nav { get; set; } = default!;
+
+    private void Uploaded(CertificateDto c) => Nav.NavigateTo($"certificates/{c.Id}");
 
     private sealed class FormModel
     {

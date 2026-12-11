@@ -30,13 +30,13 @@ public static class AdminEndpoints
         new("ZeroSSL", "https://acme.zerossl.com/v2/DV90", true, "Requires EAB credentials from the ZeroSSL dashboard."),
     ];
 
-    private static string Actor(HttpContext ctx)
+    internal static string Actor(HttpContext ctx)
     {
         var actor = ctx.Request.Headers[ActorHeader].ToString();
         return string.IsNullOrWhiteSpace(actor) ? "portal" : actor[..Math.Min(actor.Length, 200)];
     }
 
-    private static IResult Bad(string message) => Results.BadRequest(new ApiError(message));
+    internal static IResult Bad(string message) => Results.BadRequest(new ApiError(message));
 
     public static void MapAdminEndpoints(this IEndpointRouteBuilder app, int adminPort)
     {
@@ -84,6 +84,7 @@ public static class AdminEndpoints
         MapCaAccounts(api);
         MapDomains(api);
         MapCertificates(api);
+        api.MapCertificateFiles();
         MapAgents(api);
         MapSettings(api);
 
@@ -224,8 +225,9 @@ public static class AdminEndpoints
                 events.Take(12).Select(e => e.ToDto()).ToList(),
                 history,
                 new GettingStarted(
-                    await db.CaAccounts.AnyAsync(ct),
-                    await db.Domains.AnyAsync(ct),
+                    // Uploaded certificates need neither a CA account nor domains.
+                    await db.CaAccounts.AnyAsync(ct) || certs.Any(c => c.Source == CertificateSource.Manual),
+                    await db.Domains.AnyAsync(ct) || certs.Any(c => c.Source == CertificateSource.Manual),
                     certs.Count > 0,
                     agents.Any(a => a.State == AgentState.Approved),
                     deployments.Count > 0,
@@ -237,7 +239,8 @@ public static class AdminEndpoints
     {
         api.MapGet("/ca-accounts", async (CoreDbContext db, CancellationToken ct) =>
         {
-            var counts = await db.Certificates.GroupBy(c => c.CaAccountId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var counts = await db.Certificates.Where(c => c.CaAccountId != null && c.Source == CertificateSource.Acme)
+                .GroupBy(c => c.CaAccountId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
             return (await db.CaAccounts.OrderBy(a => a.Name).AsNoTracking().ToListAsync(ct)).Select(a => a.ToDto(counts.GetValueOrDefault(a.Id)));
         });
 
@@ -281,9 +284,15 @@ public static class AdminEndpoints
                 return Results.NotFound();
             }
 
-            if (await db.Certificates.AnyAsync(c => c.CaAccountId == id, ct))
+            if (await db.Certificates.AnyAsync(c => c.CaAccountId == id && c.Source == CertificateSource.Acme, ct))
             {
                 return Bad("This CA account is still used by certificates.");
+            }
+
+            // Uploaded certificates only remember the account they were issued with before.
+            foreach (var c in await db.Certificates.Where(c => c.CaAccountId == id).ToListAsync(ct))
+            {
+                c.CaAccountId = null;
             }
 
             db.CaAccounts.Remove(account);
@@ -476,6 +485,11 @@ public static class AdminEndpoints
             if (cert is null)
             {
                 return Results.NotFound();
+            }
+
+            if (cert.Source == CertificateSource.Manual)
+            {
+                return Bad("This certificate was uploaded: renew it with the CA that issued it, then use Replace to upload the new one.");
             }
 
             cert.ForceRenewal = true;

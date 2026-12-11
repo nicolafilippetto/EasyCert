@@ -33,6 +33,25 @@ public sealed class AgentOptions
     /// </summary>
     public Dictionary<string, List<TargetOptions>> Certificates { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// When new versions are installed, for every certificate: e.g. "daily 03:00-05:00" or "Mon-Fri 22:00-23:30",
+    /// in this server's local time. Empty: as soon as they are received. A first installation, a change made
+    /// here, "Install now" from the portal, and a certificate about to expire are installed at once anyway.
+    /// </summary>
+    public string? InstallWindow { get; set; }
+
+    /// <summary>Per certificate name: its own window, or "immediate"; overrides <see cref="InstallWindow"/>.</summary>
+    public Dictionary<string, string> InstallWindows { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The window text that applies to a certificate (its own, else the server's); null = immediately.</summary>
+    public string? WindowTextFor(string certificateName)
+        => InstallWindows.FirstOrDefault(w => string.Equals(w.Key, certificateName, StringComparison.OrdinalIgnoreCase)).Value is { Length: > 0 } own
+            ? own
+            : InstallWindow;
+
+    /// <summary>The window that applies to a certificate; null = immediately. Throws <see cref="FormatException"/> when it is not valid.</summary>
+    public InstallWindow? WindowFor(string certificateName) => Agent.InstallWindow.Parse(WindowTextFor(certificateName));
+
     public string ResolveStateDirectory() => StateDirectory is { Length: > 0 } dir ? dir : AgentPaths.DefaultStateDirectory;
 
     /// <summary>The targets configured for a certificate name (names are compared case-insensitively).</summary>
