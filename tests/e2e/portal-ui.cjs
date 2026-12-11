@@ -25,6 +25,21 @@ function servedThumbprint(url) {
   });
 }
 
+// Clicks until the expected text shows: a click on a prerendered page, before Blazor has connected, is lost.
+async function clickUntil(page, button, text) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    // The button can be gone already when a slow first click did work.
+    await page.click(button, { timeout: 3000 }).catch(() => {});
+    try {
+      await page.waitForSelector(text, { timeout: 3000 });
+      return;
+    } catch {
+      // not interactive yet
+    }
+  }
+  throw new Error(`"${text}" never appeared after clicking ${button}`);
+}
+
 async function breakGlassSignIn(page, password) {
   await page.goto(base + 'Account/BreakGlass');
   await page.fill('#bg-user', 'breakglass');
@@ -231,19 +246,16 @@ async function breakGlassSignIn(page, password) {
   if (process.env.PORTAL_CERT_ID) {
     const selfSigned = await servedThumbprint(base);
     await p.goto(base + 'certificates/' + process.env.OTHER_ID);
-    await p.click('button:has-text("Use for this portal")');
-    await p.waitForSelector('text=does not cover');
+    await clickUntil(p, 'button:has-text("Use for this portal")', 'text=does not cover');
     expect(await p.isVisible('text=keeps its current certificate'), 'refusal explained');
     expect(await servedThumbprint(base) === selfSigned, 'portal still on its certificate after a refusal');
 
     await p.goto(base + 'certificates/' + process.env.PORTAL_CERT_ID);
-    await p.click('button:has-text("Use for this portal")');
-    await p.waitForSelector('text=This certificate secures this portal');
+    await clickUntil(p, 'button:has-text("Use for this portal")', 'text=This certificate secures this portal');
     expect(await servedThumbprint(base) === process.env.PORTAL_THUMB, 'portal serves the chosen certificate');
     await p.screenshot({ path: `${shots}/certificate-portal.png`, fullPage: true });
 
-    await p.click('button:has-text("Back to the self-signed certificate")');
-    await p.waitForSelector('text=self-signed certificate again');
+    await clickUntil(p, 'button:has-text("Back to the self-signed certificate")', 'text=self-signed certificate again');
     expect(await servedThumbprint(base) === selfSigned, 'portal back on its self-signed certificate');
   }
 
