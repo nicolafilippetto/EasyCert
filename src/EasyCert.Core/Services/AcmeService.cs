@@ -37,10 +37,33 @@ public sealed class AcmeService(
         }
     }
 
+    /// <summary>Changes the contact address of the account at the CA.</summary>
+    public async Task UpdateContactAsync(CaAccount account, string? email, CancellationToken ct)
+    {
+        using var key = AccountKey.FromPem(account.KeyAlgorithm, protector.Unprotect(account.AccountKeyProtected));
+        var client = await ClientForAsync(account, key, ct);
+        await client.UpdateContactAsync(email is null ? [] : [email], ct);
+        account.Email = email;
+    }
+
     /// <summary>Runs an ACME order for the certificate and returns the new version (not yet saved).</summary>
     public async Task<CertificateVersion> IssueAsync(ManagedCertificate cert, CaAccount account, CancellationToken ct)
     {
         using var key = AccountKey.FromPem(account.KeyAlgorithm, protector.Unprotect(account.AccountKeyProtected));
+        var client = await ClientForAsync(account, key, ct);
+
+        var solver = services.GetRequiredService<AcmeDnsSolver>();
+        var issuer = new CertificateIssuer(client, solver, loggerFactory.CreateLogger<CertificateIssuer>())
+        {
+            PropagationDelay = TimeSpan.FromSeconds(options.Value.AcmeDns.PropagationSeconds),
+        };
+        var issued = await issuer.IssueAsync(cert.DnsNames, algorithms.Get(cert.KeyAlgorithm), ct);
+        return ToVersion(cert, issued.FullChainPem, issued.PrivateKeyPem);
+    }
+
+    /// <summary>A client for an existing account; finds the account URL again if it was lost.</summary>
+    private async Task<AcmeClient> ClientForAsync(CaAccount account, AccountKey key, CancellationToken ct)
+    {
         var client = new AcmeClient(
             httpFactory.CreateClient(HttpClientName),
             new Uri(account.DirectoryUrl),
@@ -57,13 +80,7 @@ public sealed class AcmeService(
             account.AccountUrl = (await client.RegisterAccountAsync(account.Email is null ? [] : [account.Email], true, eab, ct)).ToString();
         }
 
-        var solver = services.GetRequiredService<AcmeDnsSolver>();
-        var issuer = new CertificateIssuer(client, solver, loggerFactory.CreateLogger<CertificateIssuer>())
-        {
-            PropagationDelay = TimeSpan.FromSeconds(options.Value.AcmeDns.PropagationSeconds),
-        };
-        var issued = await issuer.IssueAsync(cert.DnsNames, algorithms.Get(cert.KeyAlgorithm), ct);
-        return ToVersion(cert, issued.FullChainPem, issued.PrivateKeyPem);
+        return client;
     }
 
     public CertificateVersion ToVersion(ManagedCertificate cert, string fullChainPem, string privateKeyPem)

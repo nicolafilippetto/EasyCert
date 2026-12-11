@@ -22,7 +22,8 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
 
     public Task<List<CaAccountDto>> CaAccountsAsync() => GetAsync<List<CaAccountDto>>("ca-accounts");
     public Task<CaAccountDto> CreateCaAccountAsync(CreateCaAccountRequest r) => SendAsync<CaAccountDto>(HttpMethod.Post, "ca-accounts", r);
-    public Task DeleteCaAccountAsync(Guid id) => SendAsync(HttpMethod.Delete, $"ca-accounts/{id}");
+    public Task<CaAccountDto> UpdateCaAccountAsync(Guid id, UpdateCaAccountRequest r) => SendAsync<CaAccountDto>(HttpMethod.Put, $"ca-accounts/{id}", r);
+    public Task DeleteCaAccountAsync(Guid id, Guid? moveTo = null) => SendAsync(HttpMethod.Delete, moveTo is { } t ? $"ca-accounts/{id}?moveTo={t}" : $"ca-accounts/{id}");
 
     public Task<List<DomainDto>> DomainsAsync() => GetAsync<List<DomainDto>>("domains");
     public Task<DomainDto> CreateDomainAsync(string name) => SendAsync<DomainDto>(HttpMethod.Post, "domains", new CreateDomainRequest(name));
@@ -77,6 +78,8 @@ public sealed class CoreApiClient(HttpClient http, AuthenticationStateProvider a
 
     /// <summary>Used outside a user circuit (sign-in pages): the actor is given explicitly.</summary>
     public Task SecurityEventAsync(SecurityEventRequest r) => SendAsync(HttpMethod.Post, "security-events", r, actorOverride: r.Actor);
+
+    public Task<CertificateMaterial> PortalCertificateAsync(Guid id) => GetAsync<CertificateMaterial>($"certificates/{id}/material", actorOverride: "portal-tls");
 
     public Task<CertificateMaterial> PortalCertificateAsync(string name) => GetAsync<CertificateMaterial>($"certificates/by-name/{Uri.EscapeDataString(name)}/material", actorOverride: "portal-tls");
 

@@ -141,9 +141,23 @@ example.com.  CAA 0 issuewild "letsencrypt.org; accounturi=https://acme-v02.api.
 
 ### A trusted certificate for the portal
 
-Create a certificate named **`portal`** for `EASYCERT_HOSTNAME`. The portal picks it up within an hour (or on
-restart) and keeps it renewed. You can instead mount your own PEM files and set
-`EasyCert__Tls__CertificatePemFile` / `EasyCert__Tls__KeyPemFile`.
+Create (or upload) a certificate that covers `EASYCERT_HOSTNAME`, a wildcard works too, open it and click
+**Use for this portal**. Before using it the portal checks the key, the dates, the name and a real TLS
+handshake: if anything is wrong it says why and keeps its current certificate. From then on every renewal
+is picked up within an hour; should a new version ever be unusable, the portal keeps the previous one while
+it is valid and then returns to its own self-signed certificate, so HTTPS never stops. **Back to the
+self-signed certificate** on the same page undoes it.
+
+A certificate named **`portal`** is also used automatically, as in earlier versions, unless you choose
+another one. You can instead mount your own PEM files and set `EasyCert__Tls__CertificatePemFile` /
+`EasyCert__Tls__KeyPemFile`: they always win, and the button is then hidden.
+
+### Certificate authority accounts
+
+**Edit** changes an account's name and contact e-mail (the contact is changed at the CA too). To stop using
+an account, **Delete** it and choose the account that renews its certificates from now on; a single
+certificate can also be moved from its page (*Use for renewals*). The key algorithm of an account cannot be
+changed: add a new account and move the certificates to it.
 
 ## Settings reference
 

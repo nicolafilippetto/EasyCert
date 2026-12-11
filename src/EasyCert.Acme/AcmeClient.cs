@@ -100,6 +100,16 @@ public sealed class AcmeClient
         return location;
     }
 
+    /// <summary>Replaces the account's contact addresses (RFC 8555 section 7.3.2); none removes them.</summary>
+    public async Task UpdateContactAsync(IEnumerable<string> contactEmails, CancellationToken ct = default)
+    {
+        var accountUrl = AccountUrl ?? throw new AcmeException("The account URL is not known yet.");
+        var contacts = contactEmails.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => (JsonNode)$"mailto:{e.Trim()}").ToArray();
+        var payload = new JsonObject { ["contact"] = new JsonArray(contacts) };
+        using var response = await PostAsync(accountUrl, payload.ToJsonString(), useJwk: false, ct);
+        _logger.LogInformation("ACME account {AccountUrl} contact updated", accountUrl);
+    }
+
     public async Task<AcmeOrder> NewOrderAsync(IEnumerable<string> dnsNames, CancellationToken ct = default)
     {
         var dir = await GetDirectoryAsync(ct);

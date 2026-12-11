@@ -60,6 +60,8 @@ buy), and its small agent installs them on each server, in the window you choose
 - **The portal authorizes, the server decides**: in the portal you choose which certificates a server may
   receive; where they go and which commands run is chosen only on the server itself. EasyCert cannot run
   commands on your servers.
+- **Secures itself too**: one click (*Use for this portal*) puts any of its certificates on the portal's own
+  HTTPS, checked before use, with the self-signed certificate as automatic fallback.
 - **Portal** with dashboard and charts, **passkey-only sign-in** (no passwords), IP filter, an alerted
   break-glass account and a full activity log.
 - **E-mail alerts**: certificates about to expire, failed renewals, failed installations, agents offline,

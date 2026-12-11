@@ -217,7 +217,7 @@ leaf() { # leaf <file name> <dns name>
 thumbprint() { openssl x509 -in "$1" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :; }
 b64() { base64 -w0 "$1"; }
 code() { local method=$1 path=$2; shift 2; curl -s -o /dev/null -w '%{http_code}' -X "$method" -H "Authorization: Bearer $TOKEN" -H "X-EasyCert-Actor: e2e" -H "Content-Type: application/json" "http://127.0.0.1:18080/api/admin$path" "$@"; }
-leaf v1 other.e2e.test; leaf v2 other.e2e.test; leaf wrong different.e2e.test
+leaf v1 other.e2e.test; leaf v2 other.e2e.test; leaf wrong different.e2e.test; leaf portal localhost
 cat "$PKI/v1.crt" "$PKI/int.crt" >"$PKI/v1-with-chain.crt"
 jq -n --arg c "$(b64 "$PKI/v1.crt")" --arg k "$(b64 "$PKI/v1.key")" --arg ch "$(b64 "$PKI/int.crt")" \
   '{certificate:$c, privateKey:$k, chain:$ch}' >"$PKI/v1.json"
@@ -279,6 +279,27 @@ for action in certificate.uploaded certificate.replaced certificate.exported dep
 done
 export UPLOAD_CERT="$PKI/v1.crt" UPLOAD_KEY="$PKI/v1.key" UPLOAD_CHAIN="$PKI/int.crt"
 
+step "Certificate authorities: edit, move the certificates to another account, delete"
+api PUT "/ca-accounts/$CA_ID" -d '{"name":"Pebble main","email":"pki@e2e.test"}' | jq -e '.name == "Pebble main" and .email == "pki@e2e.test"' >/dev/null
+[[ "$(code PUT "/ca-accounts/$CA_ID" -d '{"name":"Pebble main","email":"not-an-address"}')" == 400 ]]
+CA2_ID="$(api POST /ca-accounts -d '{"name":"Pebble 2","directoryUrl":"https://127.0.0.1:14000/dir","agreeTermsOfService":true}' | jq -r .id)"
+[[ "$(code PUT "/ca-accounts/$CA2_ID" -d '{"name":"Pebble main"}')" == 400 ]]   # name taken
+[[ "$(code DELETE "/ca-accounts/$CA_ID")" == 400 ]]                              # still renews "app"
+[[ "$(code DELETE "/ca-accounts/$CA_ID?moveTo=$CA2_ID")" == 204 ]]
+api GET "/certificates/$CERT_ID" | jq -e --arg ca "$CA2_ID" '.certificate.caAccountId == $ca and .certificate.caAccountName == "Pebble 2"' >/dev/null
+api POST "/certificates/$CERT_ID/renew" >/dev/null
+wait_for "renewal with the other account" "api GET /certificates/$CERT_ID | jq -e '.certificate.thumbprint != \"$THUMB2\" and .certificate.lastError == null'"
+THUMB3="$(api GET "/certificates/$CERT_ID" | jq -r .certificate.thumbprint)"
+[[ "$(code PUT "/certificates/$OTHER_ID" -d "{\"caAccountId\":\"$CA2_ID\"}")" == 400 ]]   # uploads have no CA account
+for action in ca-account.updated ca-account.deleted certificate.ca-changed; do
+  api GET /audit | jq -e --arg a "$action" 'map(.action) | index($a) != null' >/dev/null || { echo "Missing audit entry $action" >&2; exit 1; }
+done
+
+# A certificate for the portal's own name (localhost in this test), for "Use for this portal".
+PORTAL_CERT_ID="$(jq -n --arg c "$(b64 "$PKI/portal.crt")" --arg k "$(b64 "$PKI/portal.key")" --arg ch "$(b64 "$PKI/int.crt")" \
+  '{name:"portal-local", certificate:$c, privateKey:$k, chain:$ch}' | api POST /certificates/upload --data @- | jq -r .id)"
+export PORTAL_CERT_ID OTHER_ID PORTAL_THUMB="$(thumbprint "$PKI/portal.crt")"
+
 PORTAL_UI="${PORTAL_UI:-auto}"
 if [[ "$PORTAL_UI" == auto ]]; then
   if (cd "$ROOT/tests/e2e" && node -e "require('playwright')") >/dev/null 2>&1; then PORTAL_UI=1; else PORTAL_UI=0; echo "(Playwright not installed: portal UI test skipped)"; fi
@@ -298,7 +319,7 @@ if [[ "$PORTAL_UI" == 1 ]]; then
   wait_for "portal" "curl -skf https://localhost:18444/healthz"
   SHOTS="${SCREENSHOTS:-$WORK/screenshots}"
   (cd "$ROOT/tests/e2e" && EXPECT_CERTIFICATE=1 node portal-ui.cjs https://localhost:18444/ "$WORK/web.log" "$SHOTS")
-  for action in security.first-run-setup security.break-glass-login security.break-glass-password-changed; do
+  for action in security.first-run-setup security.break-glass-login security.break-glass-password-changed security.portal-certificate-changed; do
     api GET /audit | jq -e --arg a "$action" 'map(.action) | index($a) != null' >/dev/null || { echo "Missing audit entry $action" >&2; exit 1; }
   done
   echo "Screenshots in $SHOTS"
@@ -309,4 +330,4 @@ api POST "/agents/$AGENT_ID/disable" >/dev/null
 api GET /dashboard | jq '{certificates, valid, agentsOnline, deploymentsOk}'
 api GET /audit | jq -r '.[].action' | sort | uniq -c
 
-echo; echo "E2E OK: issued $THUMB1, renewed to $THUMB2"
+echo; echo "E2E OK: issued $THUMB1, renewed to $THUMB2, then with another CA account to $THUMB3"

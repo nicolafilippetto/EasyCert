@@ -1,6 +1,8 @@
 @page "/certificates/{Id:guid}"
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject PortalCertificate Portal
+@inject Microsoft.Extensions.Options.IOptions<WebOptions> WebOptions
 
 <PageTitle>@(detail?.Certificate.Name ?? "Certificate") · EasyCert</PageTitle>
 
@@ -23,6 +25,10 @@
                 }
                 <button class="btn @(c.Source == "Manual" ? "primary" : "")" disabled="@Busy" @onclick="() => Show(Panel.Replace)">⬆ Replace</button>
                 <button class="btn" disabled="@(Busy || c.Thumbprint is null)" @onclick="() => Show(Panel.Export)">⬇ Export</button>
+                @if (!Portal.IsMounted && !IsPortal(c))
+                {
+                    <button class="btn" disabled="@(Busy || c.Thumbprint is null)" @onclick="UseForPortal" title="Use this certificate for the HTTPS of this portal">🔒 Use for this portal</button>
+                }
                 @if (detail.Deployments.Count > 0)
                 {
                     <button class="btn" disabled="@(Busy || c.Thumbprint is null)" title="Servers install the current version at their next contact, without waiting for their installation window" @onclick="InstallNowEverywhere">⚡ Install now everywhere</button>
@@ -130,6 +136,21 @@
         <div class="alert error"><strong>Last attempt failed</strong> (<Time Value="c.LastAttemptAt" />): @c.LastError</div>
     }
 
+    @if (IsPortal(c))
+    {
+        <div class="alert success">
+            <strong>This certificate secures this portal</strong> (https://@WebOptions.Value.PublicHostname): its renewals are picked up within an hour.
+            @if (IsAdmin)
+            {
+                <button class="btn small" style="margin-left:.5rem" disabled="@Busy" @onclick="BackToSelfSigned">Back to the self-signed certificate</button>
+            }
+            @if (Portal.Status.LastError is { } portalError)
+            {
+                <div class="small">Last problem: @portalError</div>
+            }
+        </div>
+    }
+
     <div class="grid kpis">
         <div class="kpi"><div class="label">Expires</div><div class="value" style="font-size:1.1rem"><Expiry NotAfter="c.NotAfter" /></div></div>
         @if (c.Source == "Manual")
@@ -140,7 +161,27 @@
         }
         else
         {
-            <div class="kpi"><div class="label">Certificate authority</div><div class="value" style="font-size:1.1rem">@c.CaAccountName</div><div class="sub">ACME</div></div>
+            <div class="kpi"><div class="label">Certificate authority</div><div class="value" style="font-size:1.1rem">@c.CaAccountName</div>
+                @if (IsAdmin && accounts.Count > 1)
+                {
+                    <div class="sub">
+                        <select @bind="acmeAccount" style="max-width:12rem">
+                            @foreach (var a in accounts)
+                            {
+                                <option value="@a.Id">@a.Name</option>
+                            }
+                        </select>
+                        @if (acmeAccount != c.CaAccountId)
+                        {
+                            <button class="btn small" disabled="@Busy" @onclick="ChangeCa" title="The next renewal uses this account">Use for renewals</button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="sub">ACME</div>
+                }
+            </div>
             <div class="kpi"><div class="label">Key</div><div class="value" style="font-size:1.1rem">@c.KeyAlgorithm</div></div>
             <div class="kpi"><div class="label">Renewal</div><div class="value" style="font-size:1.1rem">@(c.RenewBeforeDays == 0 ? "automatic" : $"{c.RenewBeforeDays} days before")</div><div class="sub">next check <Time Value="c.NextAttemptAt" Empty="—" /></div></div>
         }
@@ -318,6 +359,48 @@ else if (Error is null)
     private Task InstallNowEverywhere() => ActAsync(() => Core.InstallNowAsync(Id), "Requested: every server installs the current version at its next contact.");
 
     private Task UseAcme() => ActAsync(() => Core.UseAcmeAsync(Id, new UseAcmeRequest(acmeAccount, null)), "Switched to ACME: a new certificate is being requested.");
+
+    private Task ChangeCa() => ActAsync(() => Core.UpdateCertificateAsync(Id, new UpdateCertificateRequest(null, null, acmeAccount)), "Changed: the next renewal uses this CA account (Renew now to switch at once).");
+
+    private bool IsPortal(CertificateDto c) => Portal.Status is { Source: PortalTlsSource.Managed } st
+        && (st.CertificateId == c.Id || (st.CertificateId is null && st.CertificateName == c.Name));
+
+    private async Task UseForPortal()
+    {
+        string? problem = null;
+        if (!await ActAsync(async () =>
+            {
+                var material = await Core.PortalCertificateAsync(Id);
+                problem = await Portal.UseManagedAsync(material, detail!.Certificate.Name, CancellationToken.None);
+                if (problem is null)
+                {
+                    await Core.SecurityEventAsync(new SecurityEventRequest("portal-certificate-changed", await UserNameAsync(), null, $"The portal now uses the certificate {detail.Certificate.Name} ({material.Thumbprint})"));
+                }
+            }, reload: false))
+        {
+            return;
+        }
+
+        if (problem is not null)
+        {
+            Error = $"Not used: {problem} The portal keeps its current certificate.";
+        }
+        else
+        {
+            Notice = "Done: new connections to the portal use this certificate (reload the page to see it in the browser).";
+        }
+    }
+
+    private async Task BackToSelfSigned()
+    {
+        await ActAsync(async () =>
+        {
+            Portal.UseSelfSigned();
+            await Core.SecurityEventAsync(new SecurityEventRequest("portal-certificate-changed", await UserNameAsync(), null, "The portal is back on its self-signed certificate"));
+        }, "The portal uses its self-signed certificate again.", reload: false);
+    }
+
+    private async Task<string> UserNameAsync() => AuthState is null ? "admin" : (await AuthState).User.Identity?.Name ?? "admin";
 
     private Task Renew() => ActAsync(() => Core.RenewCertificateAsync(Id), "Renewal requested: it runs in the background, refresh in a minute.");
 

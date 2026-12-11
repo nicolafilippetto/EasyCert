@@ -68,7 +68,22 @@
                 @foreach (var a in accounts)
                 {
                     <tr>
-                        <td><strong>@a.Name</strong>@if (a.UsesEab) { <span class="chip">EAB</span> }<div class="small muted">@a.Email</div></td>
+                        <td>
+                            @if (editing == a.Id)
+                            {
+                                <div class="field"><label>Name</label><input @bind="editName" /></div>
+                                <div class="field"><label>Contact e-mail</label><input @bind="editEmail" placeholder="none" /></div>
+                                <div class="hint">The contact is changed at the CA too.</div>
+                                <div class="btn-row" style="margin-top:.5rem">
+                                    <button class="btn small primary" disabled="@Busy" @onclick="() => Save(a)">Save</button>
+                                    <button class="btn small" @onclick="() => editing = null">Cancel</button>
+                                </div>
+                            }
+                            else
+                            {
+                                <strong>@a.Name</strong>@if (a.UsesEab) { <span class="chip">EAB</span> }<div class="small muted">@a.Email</div>
+                            }
+                        </td>
                         <td class="small"><code>@a.DirectoryUrl</code>
                             @if (a.AccountUrl is not null)
                             {
@@ -78,9 +93,41 @@
                         <td><span class="chip">@a.KeyAlgorithm</span></td>
                         <td>@a.CertificateCount</td>
                         <td class="actions">
-                            @if (IsAdmin && a.CertificateCount == 0)
+                            @if (IsAdmin && editing != a.Id)
                             {
-                                <button class="btn small" disabled="@Busy" @onclick="() => Delete(a.Id)">Delete</button>
+                                @if (deleting == a.Id)
+                                {
+                                    @if (a.CertificateCount > 0)
+                                    {
+                                        var others = accounts.Where(o => o.Id != a.Id).ToList();
+                                        @if (others.Count == 0)
+                                        {
+                                            <div class="small muted" style="max-width:18rem">It renews @a.CertificateCount certificate(s): add the CA account that should renew them first, or delete the certificates.</div>
+                                        }
+                                        else
+                                        {
+                                            <div class="small" style="max-width:18rem">It renews @a.CertificateCount certificate(s). From now on renew them with:</div>
+                                            <select @bind="moveTo">
+                                                @foreach (var o in others)
+                                                {
+                                                    <option value="@o.Id">@o.Name</option>
+                                                }
+                                            </select>
+                                        }
+                                    }
+                                    <div class="btn-row" style="margin-top:.25rem">
+                                        @if (a.CertificateCount == 0 || accounts.Count > 1)
+                                        {
+                                            <button class="btn small danger" disabled="@Busy" @onclick="() => Delete(a)">Confirm delete</button>
+                                        }
+                                        <button class="btn small" @onclick="() => deleting = null">Cancel</button>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <button class="btn small" @onclick="() => Edit(a)">Edit</button>
+                                    <button class="btn small" @onclick="() => StartDelete(a)">Delete</button>
+                                }
                             }
                         </td>
                     </tr>
@@ -121,7 +168,43 @@
         }
     }
 
-    private Task Delete(Guid id) => ActAsync(() => Core.DeleteCaAccountAsync(id), "Deleted.");
+    private Guid? editing;
+    private string editName = "";
+    private string? editEmail;
+    private Guid? deleting;
+    private Guid moveTo;
+
+    private void Edit(CaAccountDto a)
+    {
+        deleting = null;
+        editing = a.Id;
+        editName = a.Name;
+        editEmail = a.Email;
+    }
+
+    private async Task Save(CaAccountDto a)
+    {
+        if (await ActAsync(() => Core.UpdateCaAccountAsync(a.Id, new UpdateCaAccountRequest(editName.Trim(), Blank(editEmail))), "Saved."))
+        {
+            editing = null;
+        }
+    }
+
+    private void StartDelete(CaAccountDto a)
+    {
+        editing = null;
+        deleting = a.Id;
+        moveTo = accounts?.FirstOrDefault(o => o.Id != a.Id)?.Id ?? Guid.Empty;
+    }
+
+    private async Task Delete(CaAccountDto a)
+    {
+        var target = a.CertificateCount > 0 ? moveTo : (Guid?)null;
+        if (await ActAsync(() => Core.DeleteCaAccountAsync(a.Id, target), a.CertificateCount > 0 ? "Deleted: its certificates are renewed with the other account from now on." : "Deleted."))
+        {
+            deleting = null;
+        }
+    }
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
