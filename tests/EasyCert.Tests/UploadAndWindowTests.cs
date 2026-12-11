@@ -88,6 +88,9 @@ public class UploadAndWindowTests
         Assert.Equal(["www.example.test"], imported.DnsNames);
         Assert.Equal([pki.Intermediate.Thumbprint], imported.Bundle.Chain.Select(c => c.Thumbprint));
         Assert.DoesNotContain(imported.Warnings, w => w.Contains("incomplete", StringComparison.Ordinal));
+
+        // Valid since a few minutes, whatever the machine's time zone (certificate times are local times).
+        Assert.DoesNotContain(imported.Warnings, w => w.Contains("valid only from", StringComparison.Ordinal));
     }
 
     [Fact]

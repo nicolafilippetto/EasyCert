@@ -14,7 +14,7 @@ internal sealed class ManageForm : Form
     private readonly InstallerRegistry _registry = InstallerRegistry.CreateDefault(new CommandRunner(NullLogger<CommandRunner>.Instance));
     private readonly Ui.Banner _banner = new(Ui.Title, $"{Environment.MachineName}  ·  version {AgentInfo.Version}");
     private readonly Label _status = new() { AutoSize = false, Dock = DockStyle.Top, Height = 46, Padding = new Padding(10, 0, 10, 0), TextAlign = ContentAlignment.MiddleLeft };
-    private readonly ListView _certificates = Ui.List(("Certificate", 190), ("Expires", 86), ("Installation window", 150), ("Status", 300));
+    private readonly ListView _certificates = Ui.List(("Certificate", 170), ("Expires", 82), ("Installation window", 190), ("Status", 260));
     private readonly ListView _targets = Ui.List(("Installed to", 380));
     private readonly Label _targetsTitle = new() { Text = "Select a certificate.", AutoSize = false, Height = 36, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft, ForeColor = Ui.Navy };
     private readonly Button _add;
@@ -27,8 +27,8 @@ internal sealed class ManageForm : Form
     public ManageForm(AgentPaths? paths = null)
     {
         _paths = paths ?? AgentPaths.ForThisSystem();
-        Ui.SetUp(this, Ui.Title, new Size(980, 600));
-        MinimumSize = new Size(820, 480);
+        Ui.SetUp(this, Ui.Title, new Size(1100, 620));
+        MinimumSize = new Size(900, 480);
         Padding = Padding.Empty;
 
         _add = Ui.Button("Add…", (_, _) => AddTarget(), primary: true);
@@ -58,8 +58,8 @@ internal sealed class ManageForm : Form
         right.Controls.Add(_targetsTitle);
 
         var split = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 66));
+        split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
         split.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         split.Controls.Add(left, 0, 0);
         split.Controls.Add(right, 1, 0);

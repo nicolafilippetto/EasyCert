@@ -299,13 +299,14 @@ public static class CertificateImporter
                 ? "The private key does not belong to this certificate."
                 : "None of the certificates belongs to this private key.");
 
+        // NotBefore/NotAfter are local times: compare them as UTC (DateTime comparison ignores the kind).
         var warnings = new List<string>();
-        if (leaf.NotAfter <= now.UtcDateTime)
+        if (leaf.NotAfter.ToUniversalTime() <= now.UtcDateTime)
         {
             throw new ArgumentException($"The certificate expired on {leaf.NotAfter.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.");
         }
 
-        if (leaf.NotBefore > now.UtcDateTime)
+        if (leaf.NotBefore.ToUniversalTime() > now.UtcDateTime)
         {
             warnings.Add($"The certificate is valid only from {leaf.NotBefore.ToUniversalTime():yyyy-MM-dd HH:mm} UTC.");
         }

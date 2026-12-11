@@ -222,7 +222,8 @@ cat "$PKI/v1.crt" "$PKI/int.crt" >"$PKI/v1-with-chain.crt"
 jq -n --arg c "$(b64 "$PKI/v1.crt")" --arg k "$(b64 "$PKI/v1.key")" --arg ch "$(b64 "$PKI/int.crt")" \
   '{certificate:$c, privateKey:$k, chain:$ch}' >"$PKI/v1.json"
 PREVIEW="$(api POST /certificates/upload/preview --data @"$PKI/v1.json")"
-jq -e '.dnsNames == ["other.e2e.test"] and .chainLength == 1 and (.warnings | length == 0) and .suggestedName == "other.e2e.test"' <<<"$PREVIEW" >/dev/null
+jq -e '.dnsNames == ["other.e2e.test"] and .chainLength == 1 and (.warnings | length == 0) and .suggestedName == "other.e2e.test"' <<<"$PREVIEW" >/dev/null \
+  || { echo "Unexpected preview ($(openssl version)): $PREVIEW" >&2; false; }
 THUMB_A="$(thumbprint "$PKI/v1.crt")"
 [[ "$(jq -r .thumbprint <<<"$PREVIEW")" == "$THUMB_A" ]]
 # A key that is not the certificate's is refused.

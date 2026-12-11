@@ -290,9 +290,25 @@ internal static class Ui
             list.Columns.Add(title, width);
         }
 
+        // The last column takes the width left, so that the status text is not cut.
+        list.Resize += (_, _) => FillLastColumn(list);
+        list.HandleCreated += (_, _) => FillLastColumn(list);
+
         // An image list is the way to make ListView rows taller; scaled with the DPI when the handle exists.
         list.HandleCreated += (_, _) => list.SmallImageList = new ImageList { ImageSize = new Size(1, Math.Max(24, 28 * list.DeviceDpi / 96)) };
         return list;
+    }
+
+    private static void FillLastColumn(ListView list)
+    {
+        if (list.Columns.Count == 0)
+        {
+            return;
+        }
+
+        var others = list.Columns.Cast<ColumnHeader>().Take(list.Columns.Count - 1).Sum(c => c.Width);
+        var scrollBar = SystemInformation.VerticalScrollBarWidth;
+        list.Columns[^1].Width = Math.Max(120, list.ClientSize.Width - others - scrollBar);
     }
 
     /// <summary>
