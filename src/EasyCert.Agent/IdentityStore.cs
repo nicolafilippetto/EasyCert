@@ -43,9 +43,12 @@ public sealed class IdentityStore(string stateDirectory)
         using var cert = X509Certificate2.CreateFromPem(File.ReadAllText(CertPath));
         using var withKey = cert.CopyWithPrivateKey(key);
 
-        // Round-trip through PKCS#12: SslStream on Windows needs a persisted-style key handle.
+        // Round-trip through PKCS#12. On Windows the TLS stack (Schannel, in another process) cannot use a
+        // key that lives only in this process (EphemeralKeySet): the client certificate would never be sent
+        // and every mutual-TLS connection would fail. The key goes into a temporary container of the machine
+        // key store instead, deleted when the certificate is disposed (no PersistKeySet).
         var pfx = withKey.Export(X509ContentType.Pkcs12);
-        return X509CertificateLoader.LoadPkcs12(pfx, null, OperatingSystem.IsWindows() ? X509KeyStorageFlags.EphemeralKeySet : X509KeyStorageFlags.DefaultKeySet);
+        return X509CertificateLoader.LoadPkcs12(pfx, null, OperatingSystem.IsWindows() ? X509KeyStorageFlags.MachineKeySet : X509KeyStorageFlags.DefaultKeySet);
     }
 
     public X509Certificate2 LoadCa() => X509CertificateLoader.LoadCertificateFromFile(CaPath);
