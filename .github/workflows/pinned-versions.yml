@@ -19,9 +19,7 @@ concurrency:
 jobs:
   check:
     name: Check pinned versions
-    # Self-hosted Linux runner while the repository is private; GitHub-hosted once public, where
-    # Actions minutes are free and a fork's pull request must not run on our own machine.
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
