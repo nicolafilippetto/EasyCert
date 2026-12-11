@@ -13,10 +13,13 @@ const context = () => browser.newContext({ ignoreHTTPSErrors: true, viewport: { 
 let browser;
 
 // SHA-1 thumbprint (upper case hex, like .NET's) of the certificate the portal serves to a new connection.
+// The connection is verified against PORTAL_TRUST (PEM files: the portal's self-signed certificate and the
+// test CA of the certificate chosen for it), so the portal must serve exactly one of those.
 function servedThumbprint(url) {
   const { hostname, port } = new URL(url);
+  const ca = (process.env.PORTAL_TRUST || '').split(',').filter(Boolean).map(f => fs.readFileSync(f));
   return new Promise((resolve, reject) => {
-    const socket = require('tls').connect({ host: hostname, port: Number(port), servername: hostname, rejectUnauthorized: false }, () => {
+    const socket = require('tls').connect({ host: hostname, port: Number(port), servername: hostname, ca }, () => {
       const fp = socket.getPeerCertificate().fingerprint.replace(/:/g, '').toUpperCase();
       socket.end();
       resolve(fp);

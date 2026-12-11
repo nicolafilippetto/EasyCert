@@ -299,6 +299,7 @@ done
 PORTAL_CERT_ID="$(jq -n --arg c "$(b64 "$PKI/portal.crt")" --arg k "$(b64 "$PKI/portal.key")" --arg ch "$(b64 "$PKI/int.crt")" \
   '{name:"portal-local", certificate:$c, privateKey:$k, chain:$ch}' | api POST /certificates/upload --data @- | jq -r .id)"
 export PORTAL_CERT_ID OTHER_ID PORTAL_THUMB="$(thumbprint "$PKI/portal.crt")"
+export PORTAL_TRUST="$WORK/web/portal-selfsigned.crt,$PKI/int.crt,$PKI/ca.crt"
 
 PORTAL_UI="${PORTAL_UI:-auto}"
 if [[ "$PORTAL_UI" == auto ]]; then
