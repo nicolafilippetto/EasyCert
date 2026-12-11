@@ -350,7 +350,7 @@ public static class AdminEndpoints
             }
 
             // Uploaded certificates only remember the account they were issued with before.
-            foreach (var c in await db.Certificates.Where(c => c.CaAccountId == id).ToListAsync(ct))
+            foreach (var c in await db.Certificates.Where(c => c.CaAccountId == id && c.Source != CertificateSource.Acme).ToListAsync(ct))
             {
                 c.CaAccountId = null;
             }
