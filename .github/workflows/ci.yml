@@ -25,18 +25,13 @@ env:
 jobs:
   test:
     name: Build, tests, Pebble and end-to-end
-    # Self-hosted Linux runner while the repository is private; GitHub-hosted once public, where
-    # Actions minutes are free and a fork's pull request must not run on our own machine.
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        env:
-          # Writable without root on a self-hosted runner, and kept between runs there.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
         with:
           global-json-file: global.json
           check-latest: false
@@ -77,9 +72,7 @@ jobs:
         working-directory: tests/e2e
         run: |
           npm ci --ignore-scripts
-          # System libraries need root: installed here when sudo works without a password, otherwise
-          # once on the self-hosted runner with: sudo npx playwright install-deps chromium
-          if sudo -n true 2>/dev/null; then npx playwright install --with-deps chromium; else npx playwright install chromium; fi
+          npx playwright install --with-deps chromium
 
       - name: End-to-end (Pebble + acme-dns + core + agent + portal)
         env:
@@ -98,9 +91,6 @@ jobs:
 
   windows:
     name: Windows build and tests (agent installers)
-    # Private repository: only on main and by hand (GitHub-hosted Windows minutes count double there).
-    # Public repository: on pull requests too, where the minutes are free.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.repository.visibility == 'public'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -128,7 +118,7 @@ jobs:
 
   images:
     name: Container images and image scan
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -169,17 +159,10 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-      - name: Clean up (self-hosted runners keep containers and images)
-        if: always()
-        env:
-          SMOKE: easycert-smoke-${{ matrix.image }}-${{ github.run_id }}
-        run: |
-          docker rm -f "$SMOKE" >/dev/null 2>&1 || true
-          docker image rm -f easycert-${{ matrix.image }}:ci >/dev/null 2>&1 || true
 
   security:
     name: Secret and vulnerability scan
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -187,8 +170,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Secrets in the whole history (gitleaks)
-        # The gitleaks CLI, pinned by checksum, in the job's own temporary directory: the gitleaks
-        # action leaves files in /tmp that break the next run on a self-hosted runner.
+        # The gitleaks CLI, pinned by checksum (the gitleaks action needs a licence key for organizations).
         env:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256_X64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -218,7 +200,7 @@ jobs:
     name: Dependency review
     # Needs the dependency graph: available on public repositories (private ones need GitHub Code Security).
     if: github.event_name == 'pull_request' && !github.event.repository.private
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

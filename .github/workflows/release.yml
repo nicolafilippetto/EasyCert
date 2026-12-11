@@ -20,9 +20,7 @@ env:
 jobs:
   agents:
     name: Agent binaries and signed update
-    # Self-hosted Linux runner while the repository is private; GitHub-hosted once public, where
-    # Actions minutes are free and a fork's pull request must not run on our own machine.
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -31,9 +29,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
-        env:
-          # Writable without root on a self-hosted runner, and kept between runs there.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
         with:
           global-json-file: global.json
           check-latest: false
@@ -83,7 +78,7 @@ jobs:
   images:
     name: Image ${{ matrix.image }}
     needs: agents
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
@@ -163,7 +158,7 @@ jobs:
   release:
     name: GitHub release
     needs: [agents, images]
-    runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-latest' || fromJSON('["self-hosted","linux"]') }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write

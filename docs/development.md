@@ -76,28 +76,14 @@ cd tests/e2e && npm ci && node ../../tools/render-logo.cjs
 - gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
 - dependency review on pull requests (public repository).
 
-`codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories.
+CodeQL runs through GitHub's *default setup* (Settings → Code security → Code scanning): C#, JavaScript, Go and the workflows, on every push and pull request and weekly.
 
 ### Runners
 
-While the repository is private, the Linux jobs of `ci.yml`, `release.yml` and `pinned-versions.yml` run on a
-self-hosted runner with the labels `self-hosted` and `linux`, to save Actions minutes; once the repository is
-public they go back to `ubuntu-latest`, where minutes are free and pull requests from forks cannot reach your
-own machine. The Windows job always runs on `windows-latest`, and only on `main`.
-
-The self-hosted runner (Linux, for example Ubuntu 24.04) needs:
-
-- Docker, with the runner's user in the `docker` group. The release job registers QEMU in the host's
-  binfmt to build the arm64 images.
-- `git`, `curl`, `jq`, `openssl`, `tar` and the GitHub CLI `gh` (release and *Pinned versions* jobs).
-- The Chromium libraries for the portal test, installed once with `sudo npx playwright install-deps chromium`,
-  unless the runner's user can run `sudo` without a password.
-
-.NET, Go, Node.js, Playwright's Chromium, Trivy and cosign are downloaded by the jobs and kept in the runner's
-tool cache. Containers and images made by the CI are removed at the end of each job. One runner is enough
-(jobs then queue); the end-to-end test listens on fixed ports of 127.0.0.1 (14000, 15000 and 18052 to 18444),
-so two runners on the same host must not run it at the same time. They do not clash with an EasyCert
-installation on the same host.
+Every job runs on GitHub-hosted runners (`ubuntu-latest`, and `windows-latest` for the Windows job), free for
+public repositories; pull requests from forks never reach anyone's own machine. The end-to-end test listens on
+fixed ports of 127.0.0.1 (14000, 15000 and 18052 to 18444): to run it on your own machine, do not run two at
+the same time. It does not clash with an EasyCert installation on the same host.
 
 ## Keeping dependencies current
 
@@ -152,8 +138,8 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
    the public Sigstore log): `cosign generate-key-pair` and store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
    secrets; publish `cosign.pub` with the release notes. Public repositories sign keyless automatically.
 3. **Settings → Code security**: enable Dependabot alerts and security updates, secret scanning and push
-   protection, private vulnerability reporting; CodeQL and dependency review work once the repository is
-   public (or with GitHub Code Security).
+   protection, private vulnerability reporting, and CodeQL *default setup* under Code scanning; CodeQL and
+   dependency review are free once the repository is public (or with GitHub Code Security).
 4. Protect `main`: require the CI checks and pull request reviews.
 
 Verify a released image:
