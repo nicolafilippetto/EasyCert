@@ -30,6 +30,18 @@ async function breakGlassSignIn(page, password) {
 
   // First run: the login page points to the setup, which needs the code from the log.
   const user = await context();
+  // Like some password managers and browsers: a toJSON() without clientExtensionResults. The portal
+  // must still register and sign in with such a credential.
+  await user.addInitScript(() => {
+    const toJSON = window.PublicKeyCredential?.prototype.toJSON;
+    if (toJSON) {
+      window.PublicKeyCredential.prototype.toJSON = function () {
+        const json = toJSON.call(this);
+        delete json.clientExtensionResults;
+        return json;
+      };
+    }
+  });
   const p = await user.newPage();
   watch(p, 'alice');
   await p.goto(base);
