@@ -21,7 +21,9 @@ public sealed class IpFilterMiddleware(RequestDelegate next, IOptions<WebOptions
     {
         if (!IsAllowed(context.Connection.RemoteIpAddress))
         {
-            logger.LogWarning("Blocked request from {Ip} to {Path}", context.Connection.RemoteIpAddress, context.Request.Path);
+            // The path comes from the client: line breaks removed so that it cannot forge log lines.
+            var path = (context.Request.Path.Value ?? "").Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
+            logger.LogWarning("Blocked request from {Ip} to {Path}", context.Connection.RemoteIpAddress, path);
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsync("Access from this network is not allowed.");
             return;

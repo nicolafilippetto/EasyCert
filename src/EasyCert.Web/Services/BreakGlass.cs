@@ -37,7 +37,7 @@ public sealed class BreakGlass
         }
         else if (password.Length > 0)
         {
-            logger.LogError("The break-glass password in {File} is shorter than {Length} characters: it is ignored.", file, MinimumFilePasswordLength);
+            logger.LogError("The break-glass password file (EasyCert__BreakGlass__PasswordFile) holds fewer than {Length} characters: it is ignored.", MinimumFilePasswordLength);
         }
     }
 
