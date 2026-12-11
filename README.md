@@ -1,10 +1,39 @@
-# EasyCert
+<p align="center">
+  <img src="assets/logo/easycert.svg" alt="EasyCert" width="112">
+</p>
 
-Self-hosted platform that **obtains, renews and installs TLS certificates on all your servers automatically**,
-with a clear web portal to see the state of everything.
+<h1 align="center">EasyCert</h1>
 
-> Add a domain once, install the agent on a server and choose where the certificate goes, and from then on
-> it renews and installs itself. You only look at the dashboard.
+<p align="center">
+  <strong>Your TLS certificates obtained, renewed and installed on every server, automatically.</strong><br>
+  Self-hosted, outbound-only agents for Windows and Linux, passkey-only portal.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nicolafilippetto/EasyCert/actions/workflows/ci.yml"><img src="https://github.com/nicolafilippetto/EasyCert/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/nicolafilippetto/EasyCert/releases"><img src="https://img.shields.io/github/v/release/nicolafilippetto/EasyCert" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/.NET-11-512bd4" alt=".NET 11">
+  <img src="https://img.shields.io/badge/built%20with-AI-16b8a0" alt="Built with AI">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#security">Security</a> ·
+  <a href="docs/installation.md">Installation</a> ·
+  <a href="docs/agent.md">Agent</a>
+</p>
+
+---
+
+Public certificates now last at most 200 days, 100 from March 2027 and 47 from 2029 (CA/Browser Forum):
+renewing them by hand on IIS, Tomcat, appliances and Linux boxes stops being an option. **EasyCert** runs on one
+Docker host in your network, gets the certificates from Let's Encrypt or any ACME CA (or takes the ones you
+buy), and its small agent installs them on each server, in the window you choose.
+
+> Add a domain once, install the agent on a server and choose where the certificate goes. From then on it renews
+> and installs itself: you only look at the dashboard, and get an e-mail if something needs you.
 
 ![Dashboard](docs/images/dashboard.png)
 
@@ -31,6 +60,8 @@ with a clear web portal to see the state of everything.
 - **The portal authorizes, the server decides**: in the portal you choose which certificates a server may
   receive; where they go and which commands run is chosen only on the server itself. EasyCert cannot run
   commands on your servers.
+- **Secures itself too**: one click (*Use for this portal*) puts any of its certificates on the portal's own
+  HTTPS, checked before use, with the self-signed certificate as automatic fallback.
 - **Portal** with dashboard and charts, **passkey-only sign-in** (no passwords), IP filter, an alerted
   break-glass account and a full activity log.
 - **E-mail alerts**: certificates about to expire, failed renewals, failed installations, agents offline,
@@ -57,29 +88,78 @@ with a clear web portal to see the state of everything.
 See [docs/architecture.md](docs/architecture.md) for the details and [docs/security.md](docs/security.md) for
 the threat model.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Certificates](docs/images/certificates.png) | ![Servers](docs/images/servers.png) |
+| **Certificates**: ACME and uploaded, with their state | **Servers**: what each may receive, and where it went |
+| ![Upload](docs/images/upload.png) | ![Domains](docs/images/domains.png) |
+| **Upload** a PFX or CRT/KEY from any CA | **Domains**: one CNAME per name, checked for you |
+| ![Windows agent](docs/images/agent-windows.png) | ![Installation window](docs/images/agent-window.png) |
+| **Windows agent**: IIS sites, store, folders, Tomcat | **Installation window** per server or per certificate |
+
 ## Quick start
 
-Requirements: a Linux host with Docker, a public IP for DNS (UDP/TCP 53), and a DNS zone you can edit.
+You need a Linux host with Docker, a public IP that can receive DNS (UDP/TCP 53) and a DNS zone you can edit.
 
 ```bash
-git clone <this repository> easycert && cd easycert/deploy
-./setup.sh                 # creates .env: edit it (host name, acme-dns zone, public IP)
-./setup.sh                 # generates the master key (store it in your vault) and the acme-dns configuration
-docker compose up -d       # builds the images locally, or set EASYCERT_IMAGE_PREFIX to the released ones
+git clone https://github.com/nicolafilippetto/EasyCert.git easycert && cd easycert/deploy
+./setup.sh                 # creates .env: set host name, acme-dns zone and public IP
+./setup.sh                 # creates the master key (copy it to your vault) and the acme-dns configuration
+docker compose pull && docker compose up -d
 ```
 
-1. In your parent DNS zone delegate the acme-dns zone (`acme.example.com NS` + `A`), see
-   [docs/installation.md](docs/installation.md).
-2. Read the setup code with `docker compose logs web | grep "setup code"`, open
-   `https://<EASYCERT_HOSTNAME>/setup` and create your administrator account. Store the break-glass password it
-   shows once, then create your passkey. From now on use the passkey.
-   **E-mail alerts**: set the recipients and the SMTP server, and send a test message.
+The stack uses the signed release images from GitHub Container Registry. Prefer Portainer? The same
+`docker-compose.yml` works as a stack: see [Portainer](docs/installation.md#portainer).
+
+1. **Delegate the acme-dns zone** in your parent DNS zone, once (`acme.example.com NS ns-acme.example.com`
+   and `ns-acme.example.com A <public IP>`), see [docs/installation.md](docs/installation.md).
+2. **Set up the portal**: `docker compose logs web | grep "setup code"`, open
+   `https://<EASYCERT_HOSTNAME>/setup`, create your administrator, store the break-glass password shown once and
+   create your passkey. Then **E-mail alerts**: recipients, SMTP server, test message.
 3. **Certificate authorities**: add Let's Encrypt (or your CA with EAB).
 4. **Domains**: add each name and create the CNAME record the portal shows.
 5. **Servers → Add a server**: install the agent with the association code (Windows) or the one-line command
    (Linux), see [docs/agent.md](docs/agent.md), then approve it.
-6. **Certificates**: create the certificate and allow it to the server. On the server, choose where it goes
-   (IIS sites, store, folder, Tomcat). Done.
+6. **Certificates**: create the certificate (or upload one) and allow it to the server. On the server, choose
+   where it goes (IIS sites, store, folder, Tomcat). Done.
+
+## Security
+
+EasyCert holds the private keys of your services, so it is built to be a hard target and to limit the damage
+if any one part is compromised. The full threat model is in [docs/security.md](docs/security.md); in short:
+
+- **Outbound-only agents with mutual TLS**: servers open no port. The portal can only *allow* certificates; what
+  is installed where, and which command runs after, is decided on the server alone. EasyCert cannot run
+  commands on your servers.
+- **Passkey-only portal** (WebAuthn), filtered by network, with a single break-glass account whose every use is
+  e-mailed. Every change is in the activity log.
+- **Encryption at rest**: private keys, ACME and acme-dns credentials and the SMTP password are encrypted with a
+  master key that is never in the volumes or the backups.
+- **Minimal containers**: chiselled Ubuntu and distroless images with no shell, read-only file systems, all
+  capabilities dropped; only acme-dns (port 53) faces the Internet.
+- **Signed supply chain**: images signed with cosign, with SBOM and provenance attestations; agent updates
+  signed with a project key that the agents verify before installing.
+
+### Security checks
+
+They run in CI on every pull request, on every change to `main` and weekly; any finding fails the build.
+Releases run the tests and the image scan again before publishing:
+
+| Check | Tool |
+|---|---|
+| Secrets in the whole git history | gitleaks |
+| Vulnerable dependencies, secrets in files, Dockerfile misconfiguration | Trivy, `dotnet list package --vulnerable` |
+| Vulnerabilities in the built images (blocking on any fixable one) | Trivy |
+| Static analysis of the C#, JavaScript and workflow code | CodeQL, .NET analyzers with warnings as errors |
+| New dependencies in pull requests | GitHub dependency review |
+| Pinned GitHub Actions (by commit), base images (by digest) and tools | Dependabot, *Pinned versions* workflow |
+| End to end: agent enrolment over mTLS, admin API refused without a token and on the agent port, codes for another server refused, mismatched keys, uploads, exports, passkey sign-in | Pebble + acme-dns + core + real agent + Playwright |
+
+Before publication the whole history was checked for secrets and personal data. There has been **no
+independent security audit**: reviews and reports are welcome, see [SECURITY.md](SECURITY.md) to report a
+vulnerability privately.
 
 ## Documentation
 
@@ -91,6 +171,15 @@ docker compose up -d       # builds the images locally, or set EASYCERT_IMAGE_PR
 | [Security](docs/security.md) | Threat model, cryptography, post-quantum |
 | [Development](docs/development.md) | Building, tests (Pebble), CI, releases and signing keys |
 
+## Built with AI
+
+**All the code of EasyCert was written by AI** (Claude, by Anthropic), with a human deciding *what* to build and
+*how it must behave*: the architecture, the security model, the workflows and every design choice are human,
+and each change was reviewed, tested on real servers and accepted by a person. The project is open precisely
+so that anyone can read, test and improve it. Use it with the care you would give any open-source tool that
+handles your certificates: it comes **with no warranty**, as the license says.
+
 ## License
 
-[Apache License 2.0](LICENSE).
+[MIT](LICENSE): free to use, modify and redistribute, provided "as is", without warranty or liability of any
+kind.

@@ -2,21 +2,21 @@
 #   acme-dns  answers DNS-01 challenges: port 53 is the only one meant for the Internet
 #   core      ACME client, renewals, SQLite, agent API (mTLS, port 8443 on the internal network)
 #   web       portal (HTTPS 443 on the internal network), passkeys, IP filter, break-glass
+#
 # Prepare with deploy/setup.sh, then: docker compose up -d
+# The release images are used (ghcr.io); to build from source add docker-compose.build.yml (see .env.example).
+# As a Portainer stack: name it "easycert" and set EASYCERT_DIR to this folder on the host (see docs/installation.md).
 name: easycert
 
 services:
   acme-dns:
-    image: ${EASYCERT_IMAGE_PREFIX:-easycert}-acme-dns:${EASYCERT_VERSION:-latest}
-    build:
-      context: ..
-      dockerfile: deploy/docker/Dockerfile.acme-dns
+    image: ${EASYCERT_IMAGE_PREFIX:-ghcr.io/nicolafilippetto/easycert}-acme-dns:${EASYCERT_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "${DNS_BIND:-0.0.0.0}:53:53/udp"
       - "${DNS_BIND:-0.0.0.0}:53:53/tcp"
     volumes:
-      - ./data/acme-dns/config.cfg:/etc/acme-dns/config.cfg:ro
+      - ${EASYCERT_DIR:-.}/data/acme-dns/config.cfg:/etc/acme-dns/config.cfg:ro
       - acme-dns-data:/var/lib/acme-dns
     # Its own network, shared only with the core: from here the portal is unreachable.
     networks: [dns]
@@ -25,10 +25,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   core:
-    image: ${EASYCERT_IMAGE_PREFIX:-easycert}-core:${EASYCERT_VERSION:-latest}
-    build:
-      context: ..
-      dockerfile: deploy/docker/Dockerfile.core
+    image: ${EASYCERT_IMAGE_PREFIX:-ghcr.io/nicolafilippetto/easycert}-core:${EASYCERT_VERSION:-latest}
     restart: unless-stopped
     depends_on: [acme-dns]
     ports:
@@ -50,10 +47,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   web:
-    image: ${EASYCERT_IMAGE_PREFIX:-easycert}-web:${EASYCERT_VERSION:-latest}
-    build:
-      context: ..
-      dockerfile: deploy/docker/Dockerfile.web
+    image: ${EASYCERT_IMAGE_PREFIX:-ghcr.io/nicolafilippetto/easycert}-web:${EASYCERT_VERSION:-latest}
     restart: unless-stopped
     depends_on: [core]
     ports:
@@ -78,7 +72,7 @@ services:
 
 secrets:
   master_key:
-    file: ./secrets/master_key
+    file: ${EASYCERT_DIR:-.}/secrets/master_key
 
 volumes:
   acme-dns-data:

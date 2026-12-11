@@ -3,6 +3,7 @@
 ## Requirements
 
 - A Linux host with Docker Engine and the Compose plugin (amd64 or arm64), 1 CPU and 1 GB of RAM are plenty.
+  Portainer works too, see [Portainer](#portainer).
 - A public IPv4 address reaching the host on **UDP and TCP 53** (only acme-dns). The portal (443) and the
   agent API (8443) should be reachable only from your internal networks.
 - Access to the DNS zones of the names you want certificates for, to create one CNAME per name, once.
@@ -11,7 +12,7 @@
 ## 1. Configure
 
 ```bash
-cd deploy
+git clone https://github.com/nicolafilippetto/EasyCert.git easycert && cd easycert/deploy
 ./setup.sh            # first run: creates .env from .env.example
 $EDITOR .env          # set EASYCERT_HOSTNAME, ACMEDNS_ZONE, ACMEDNS_PUBLIC_IP (and the networks, if needed)
 ./setup.sh            # second run: master key + acme-dns configuration
@@ -35,28 +36,55 @@ This zone is set up once: it serves the validations of **every** domain you add 
 zone and at any provider, because each name only gets a CNAME pointing into it.
 
 ```
-acme.example.com.   NS  acme.example.com.
-acme.example.com.   A   203.0.113.10        ; ACMEDNS_PUBLIC_IP
+acme.example.com.      NS  ns-acme.example.com.
+ns-acme.example.com.   A   203.0.113.10        ; ACMEDNS_PUBLIC_IP
 ```
+
+The name server gets its own name (`ns-acme`) so that the parent zone holds an ordinary A record and needs no
+glue: every DNS provider's panel accepts it. Any other name outside `acme.example.com` works as well.
 
 Then open UDP and TCP port 53 from the Internet to the host. On hosts running systemd-resolved (Ubuntu, for
 example) set `DNS_BIND` in `.env` to the IP of that interface, because 127.0.0.53:53 is already in use.
 Check from outside:
 
 ```bash
-dig +short NS acme.example.com
-dig +short A acme.example.com @203.0.113.10
+dig +short NS acme.example.com                  # ns-acme.example.com.
+dig +short A acme.example.com @203.0.113.10     # 203.0.113.10
 ```
 
 ## 3. Start
 
 ```bash
-docker compose up -d          # or: docker compose build && docker compose up -d
+docker compose pull
+docker compose up -d
 docker compose ps             # core and web become "healthy"
 ```
 
-To use the released images instead of building, set in `.env`:
-`EASYCERT_IMAGE_PREFIX=ghcr.io/<owner>/easycert` and `EASYCERT_VERSION=<version>`.
+The stack uses the release images from `ghcr.io/nicolafilippetto/easycert-{core,web,acme-dns}`. They are signed
+(cosign, with SBOM and provenance) and the core image contains the signed agents that the portal offers for
+download and that agents update themselves from. Set `EASYCERT_VERSION` in `.env` to a version (for example
+`0.2.2`) to choose when to upgrade; `latest` follows every release.
+
+To build from source instead, set `COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml` in `.env` and run
+`docker compose build`. Such images contain no agent packages: download the agents from the
+[releases](https://github.com/nicolafilippetto/EasyCert/releases), and they will not update themselves.
+
+### Portainer
+
+The same `docker-compose.yml` works as a Portainer stack, in place of `docker compose`:
+
+1. On the host, run steps 1 and 2 above in a folder that stays, for example `/opt/easycert/deploy`: Portainer
+   needs the master key and the acme-dns configuration as files on the host.
+2. **Stacks → Add stack**, name it **`easycert`** (the volumes are named after the stack: keep the name), and
+   paste `docker-compose.yml` or point the stack at this repository (*Repository*, compose path
+   `deploy/docker-compose.yml`).
+3. Under *Environment variables* load `.env` (*Load variables from .env file*) and add
+   `EASYCERT_DIR=/opt/easycert/deploy`, the folder of step 1.
+4. Deploy. The setup code is in the logs of the `easycert-web-1` container.
+
+You can move an installation between the command line and Portainer at any time: stop it on one side
+(`docker compose down`, **never** with `-v`, which deletes the volumes) and deploy it on the other with the same
+`EASYCERT_DIR` files.
 
 ## 4. First-run setup
 
@@ -113,9 +141,23 @@ example.com.  CAA 0 issuewild "letsencrypt.org; accounturi=https://acme-v02.api.
 
 ### A trusted certificate for the portal
 
-Create a certificate named **`portal`** for `EASYCERT_HOSTNAME`. The portal picks it up within an hour (or on
-restart) and keeps it renewed. You can instead mount your own PEM files and set
-`EasyCert__Tls__CertificatePemFile` / `EasyCert__Tls__KeyPemFile`.
+Create (or upload) a certificate that covers `EASYCERT_HOSTNAME`, a wildcard works too, open it and click
+**Use for this portal**. Before using it the portal checks the key, the dates, the name and a real TLS
+handshake: if anything is wrong it says why and keeps its current certificate. From then on every renewal
+is picked up within an hour; should a new version ever be unusable, the portal keeps the previous one while
+it is valid and then returns to its own self-signed certificate, so HTTPS never stops. **Back to the
+self-signed certificate** on the same page undoes it.
+
+A certificate named **`portal`** is also used automatically, as in earlier versions, unless you choose
+another one. You can instead mount your own PEM files and set `EasyCert__Tls__CertificatePemFile` /
+`EasyCert__Tls__KeyPemFile`: they always win, and the button is then hidden.
+
+### Certificate authority accounts
+
+**Edit** changes an account's name and contact e-mail (the contact is changed at the CA too). To stop using
+an account, **Delete** it and choose the account that renews its certificates from now on; a single
+certificate can also be moved from its page (*Use for renewals*). The key algorithm of an account cannot be
+changed: add a new account and move the certificates to it.
 
 ## Settings reference
 
@@ -153,12 +195,16 @@ stolen backup is useless without it, and a restore needs it. To restore, put the
 ## Upgrades
 
 ```bash
-git pull && docker compose build && docker compose up -d    # from source
-# or set EASYCERT_VERSION in .env, then: docker compose pull && docker compose up -d
+# set EASYCERT_VERSION in .env (or keep latest), then:
+docker compose pull && docker compose up -d
+# from source: git pull && docker compose build && docker compose up -d
 ```
 
-Database migrations run automatically at start. Agents update themselves when the core image contains a newer
-signed agent (release images do).
+In Portainer: change `EASYCERT_VERSION` and **Update the stack** with *Re-pull image*.
+
+Database migrations run automatically at start and only go forward: never go back to an older version on the
+same volumes (restore the backup taken before the upgrade instead). Agents update themselves when the core image
+contains a newer signed agent (release images do).
 
 ## Troubleshooting
 

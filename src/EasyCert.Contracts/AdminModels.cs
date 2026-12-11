@@ -17,6 +17,9 @@ public sealed record CaAccountDto(Guid Id, string Name, string DirectoryUrl, str
 
 public sealed record CreateCaAccountRequest(string Name, string DirectoryUrl, string? Email, string? EabKeyId, string? EabHmacKey, string? KeyAlgorithm, bool AgreeTermsOfService);
 
+/// <summary>Renames an account or changes its contact address (also at the CA). Null e-mail removes it.</summary>
+public sealed record UpdateCaAccountRequest(string Name, string? Email);
+
 public sealed record DomainDto(Guid Id, string Name, string CnameName, string CnameTarget, string DelegationStatus, string? DelegationMessage, DateTimeOffset? LastCheckedAt, DateTimeOffset CreatedAt);
 
 public sealed record CreateDomainRequest(string Name);
@@ -71,7 +74,8 @@ public sealed record CertificateDetailDto(CertificateDto Certificate, IReadOnlyL
 
 public sealed record CreateCertificateRequest(string Name, IReadOnlyList<string> DnsNames, Guid CaAccountId, string? KeyAlgorithm, int? RenewBeforeDays);
 
-public sealed record UpdateCertificateRequest(bool? Enabled, int? RenewBeforeDays);
+/// <summary>Only the values given change. <c>CaAccountId</c> moves an ACME certificate to another CA account.</summary>
+public sealed record UpdateCertificateRequest(bool? Enabled, int? RenewBeforeDays, Guid? CaAccountId = null);
 
 /// <summary>
 /// Files of a certificate obtained elsewhere, base64 encoded: a PFX, or the certificate and its key, with

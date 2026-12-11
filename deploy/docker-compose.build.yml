@@ -1,0 +1,21 @@
+# Builds the images from this source tree instead of using the release images.
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# or, once and for all, in .env:  COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml
+# Images built here contain no agent packages: the portal then offers no agent downloads and agents do
+# not update themselves (both need a release, whose agents are signed by the project).
+services:
+  acme-dns:
+    image: easycert-acme-dns:local
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.acme-dns
+  core:
+    image: easycert-core:local
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.core
+  web:
+    image: easycert-web:local
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.web

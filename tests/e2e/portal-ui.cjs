@@ -12,6 +12,34 @@ const expect = (cond, what) => { if (!cond) { throw new Error(`Expectation faile
 const context = () => browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } });
 let browser;
 
+// SHA-1 thumbprint (upper case hex, like .NET's) of the certificate the portal serves to a new connection.
+function servedThumbprint(url) {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve, reject) => {
+    const socket = require('tls').connect({ host: hostname, port: Number(port), servername: hostname, rejectUnauthorized: false }, () => {
+      const fp = socket.getPeerCertificate().fingerprint.replace(/:/g, '').toUpperCase();
+      socket.end();
+      resolve(fp);
+    });
+    socket.on('error', reject);
+  });
+}
+
+// Clicks until the expected text shows: a click on a prerendered page, before Blazor has connected, is lost.
+async function clickUntil(page, button, text) {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    // The button can be gone already when a slow first click did work.
+    await page.click(button, { timeout: 3000 }).catch(() => {});
+    try {
+      await page.waitForSelector(text, { timeout: 3000 });
+      return;
+    } catch {
+      // not interactive yet
+    }
+  }
+  throw new Error(`"${text}" never appeared after clicking ${button}`);
+}
+
 async function breakGlassSignIn(page, password) {
   await page.goto(base + 'Account/BreakGlass');
   await page.fill('#bg-user', 'breakglass');
@@ -211,6 +239,24 @@ async function breakGlassSignIn(page, password) {
     await p.waitForTimeout(500);
     expect(await p.locator('.chip.upload').count() >= 2, 'uploaded certificates marked as such');
     await p.screenshot({ path: `${shots}/certificates-with-uploads.png`, fullPage: true });
+  }
+
+  // "Use for this portal": a certificate for another name is refused and the portal keeps its certificate;
+  // one for its name is served at once; going back restores the self-signed certificate.
+  if (process.env.PORTAL_CERT_ID) {
+    const selfSigned = await servedThumbprint(base);
+    await p.goto(base + 'certificates/' + process.env.OTHER_ID);
+    await clickUntil(p, 'button:has-text("Use for this portal")', 'text=does not cover');
+    expect(await p.isVisible('text=keeps its current certificate'), 'refusal explained');
+    expect(await servedThumbprint(base) === selfSigned, 'portal still on its certificate after a refusal');
+
+    await p.goto(base + 'certificates/' + process.env.PORTAL_CERT_ID);
+    await clickUntil(p, 'button:has-text("Use for this portal")', 'text=This certificate secures this portal');
+    expect(await servedThumbprint(base) === process.env.PORTAL_THUMB, 'portal serves the chosen certificate');
+    await p.screenshot({ path: `${shots}/certificate-portal.png`, fullPage: true });
+
+    await clickUntil(p, 'button:has-text("Back to the self-signed certificate")', 'text=self-signed certificate again');
+    expect(await servedThumbprint(base) === selfSigned, 'portal back on its self-signed certificate');
   }
 
   await browser.close();

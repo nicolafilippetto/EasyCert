@@ -35,9 +35,11 @@ chmod 644 data/acme-dns/config.cfg
 
 cat <<MSG
 Ready. Next steps:
-  1. In the parent DNS zone create:  ${ACMEDNS_ZONE}. NS ${ACMEDNS_ZONE}.   and   ${ACMEDNS_ZONE}. A ${ACMEDNS_PUBLIC_IP}
+  1. In the parent DNS zone create (once):
+       ${ACMEDNS_ZONE}.  NS  ns-${ACMEDNS_ZONE}.
+       ns-${ACMEDNS_ZONE}.  A  ${ACMEDNS_PUBLIC_IP}
      and allow UDP/TCP 53 from the Internet to this host. Keep 443 and 8443 internal.
-  2. docker compose up -d
+  2. docker compose pull && docker compose up -d
   3. docker compose logs web | grep "setup code"
      then open https://${EASYCERT_HOSTNAME}/setup, enter the code and create the first administrator.
      Store the break-glass password it shows in your password vault: it is shown only once.

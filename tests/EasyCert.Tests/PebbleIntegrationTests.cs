@@ -46,6 +46,21 @@ public class PebbleIntegrationTests(PebbleFixture pebble)
     }
 
     [Fact]
+    public async Task Account_contact_can_be_changed_and_removed()
+    {
+        pebble.EnsureAvailable();
+        using var http = pebble.CreateAcmeHttpClient();
+        using var key = AccountKey.Generate();
+        var client = new AcmeClient(http, pebble.DirectoryUrl, key);
+        await client.RegisterAccountAsync(["old@example.test"], true, ct: TestContext.Current.CancellationToken);
+        await client.UpdateContactAsync(["new@example.test"], TestContext.Current.CancellationToken);
+        await client.UpdateContactAsync([], TestContext.Current.CancellationToken);
+
+        var unregistered = new AcmeClient(http, pebble.DirectoryUrl, key);
+        await Assert.ThrowsAsync<AcmeException>(() => unregistered.UpdateContactAsync(["x@example.test"], TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Account_registration_without_eab_fails_when_required()
     {
         pebble.EnsureAvailable();

@@ -276,7 +276,7 @@ public static class AdminEndpoints
             return Results.Ok(account.ToDto(0));
         });
 
-        api.MapDelete("/ca-accounts/{id:guid}", async (Guid id, HttpContext http, CoreDbContext db, Audit audit, CancellationToken ct) =>
+        api.MapPut("/ca-accounts/{id:guid}", async (Guid id, UpdateCaAccountRequest req, HttpContext http, CoreDbContext db, AcmeService acme, Audit audit, CancellationToken ct) =>
         {
             var account = await db.CaAccounts.FindAsync([id], ct);
             if (account is null)
@@ -284,13 +284,73 @@ public static class AdminEndpoints
                 return Results.NotFound();
             }
 
-            if (await db.Certificates.AnyAsync(c => c.CaAccountId == id && c.Source == CertificateSource.Acme, ct))
+            var name = req.Name?.Trim() ?? "";
+            if (name.Length == 0)
             {
-                return Bad("This CA account is still used by certificates.");
+                return Bad("A name is required.");
+            }
+
+            if (await db.CaAccounts.AnyAsync(a => a.Name == name && a.Id != id, ct))
+            {
+                return Bad("A CA account with this name already exists.");
+            }
+
+            var email = string.IsNullOrWhiteSpace(req.Email) ? null : req.Email.Trim();
+            if (email is not null && !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email))
+            {
+                return Bad("The contact e-mail address is not valid.");
+            }
+
+            var changes = new List<string>();
+            if (name != account.Name)
+            {
+                changes.Add($"name {account.Name} -> {name}");
+                account.Name = name;
+            }
+
+            if (!string.Equals(email, account.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                // The CA keeps the contact: change it there first, so the two never disagree.
+                await acme.UpdateContactAsync(account, email, ct);
+                changes.Add($"contact {email ?? "(none)"}");
+            }
+
+            if (changes.Count > 0)
+            {
+                audit.Record(Actor(http), "ca-account.updated", account.Name, string.Join(", ", changes));
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(account.ToDto(await db.Certificates.CountAsync(c => c.CaAccountId == id && c.Source == CertificateSource.Acme, ct)));
+        });
+
+        // moveTo: the account that renews the certificates of this one from now on.
+        api.MapDelete("/ca-accounts/{id:guid}", async (Guid id, Guid? moveTo, HttpContext http, CoreDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            var account = await db.CaAccounts.FindAsync([id], ct);
+            if (account is null)
+            {
+                return Results.NotFound();
+            }
+
+            var inUse = await db.Certificates.Where(c => c.CaAccountId == id && c.Source == CertificateSource.Acme).ToListAsync(ct);
+            if (inUse.Count > 0)
+            {
+                var target = moveTo is { } t && t != id ? await db.CaAccounts.FindAsync([t], ct) : null;
+                if (target is null)
+                {
+                    return Bad($"This CA account renews {inUse.Count} certificate(s): choose the CA account that renews them from now on.");
+                }
+
+                foreach (var c in inUse)
+                {
+                    c.CaAccountId = target.Id;
+                    audit.Record(Actor(http), "certificate.ca-changed", c.Name, $"{account.Name} -> {target.Name}");
+                }
             }
 
             // Uploaded certificates only remember the account they were issued with before.
-            foreach (var c in await db.Certificates.Where(c => c.CaAccountId == id).ToListAsync(ct))
+            foreach (var c in await db.Certificates.Where(c => c.CaAccountId == id && c.Source != CertificateSource.Acme).ToListAsync(ct))
             {
                 c.CaAccountId = null;
             }
@@ -404,6 +464,17 @@ public static class AdminEndpoints
             return Results.Ok(new CertificateMaterial(Guid.Empty, cert.Id, v.Thumbprint, v.FullChainPem, protector.Unprotect(v.PrivateKeyProtected), cert.DnsNames, v.NotAfter));
         });
 
+        api.MapGet("/certificates/{id:guid}/material", async (Guid id, CoreDbContext db, SecretProtector protector, CancellationToken ct) =>
+        {
+            var cert = await db.Certificates.Include(c => c.CurrentVersion).AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct);
+            if (cert?.CurrentVersion is not { } v)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(new CertificateMaterial(Guid.Empty, cert.Id, v.Thumbprint, v.FullChainPem, protector.Unprotect(v.PrivateKeyProtected), cert.DnsNames, v.NotAfter));
+        });
+
         api.MapPost("/certificates", async (CreateCertificateRequest req, HttpContext http, CoreDbContext db, KeyAlgorithms algorithms, Audit audit, RenewalWorker worker, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Name))
@@ -472,6 +543,24 @@ public static class AdminEndpoints
             if (req.RenewBeforeDays is { } days)
             {
                 cert.RenewBeforeDays = Math.Clamp(days, 0, 365);
+            }
+
+            if (req.CaAccountId is { } caId && caId != cert.CaAccountId)
+            {
+                if (cert.Source != CertificateSource.Acme)
+                {
+                    return Bad("This certificate was uploaded: use \"Issue through ACME\" to choose a CA account.");
+                }
+
+                var target = await db.CaAccounts.FindAsync([caId], ct);
+                if (target is null)
+                {
+                    return Bad("Unknown CA account.");
+                }
+
+                audit.Record(Actor(http), "certificate.ca-changed", cert.Name, $"{cert.CaAccount?.Name ?? "(none)"} -> {target.Name}");
+                cert.CaAccountId = target.Id;
+                cert.CaAccount = target;
             }
 
             audit.Record(Actor(http), "certificate.updated", cert.Name, $"enabled={cert.Enabled}, renewBeforeDays={cert.RenewBeforeDays}");

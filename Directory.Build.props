@@ -14,7 +14,7 @@
     <Authors>EasyCert contributors</Authors>
     <Product>EasyCert</Product>
     <Copyright>EasyCert contributors</Copyright>
-    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Version Condition="'$(Version)' == ''">0.1.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>

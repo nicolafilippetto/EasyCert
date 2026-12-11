@@ -98,8 +98,9 @@ jobs:
 
   windows:
     name: Windows build and tests (agent installers)
-    # Only on main (and by hand): GitHub-hosted Windows minutes count double on private repositories.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Private repository: only on main and by hand (GitHub-hosted Windows minutes count double there).
+    # Public repository: on pull requests too, where the minutes are free.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.repository.visibility == 'public'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
