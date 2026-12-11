@@ -76,7 +76,7 @@ cd tests/e2e && npm ci && node ../../tools/render-logo.cjs
 - gitleaks over the whole history and Trivy over the repository (dependencies, secrets, Dockerfiles);
 - dependency review on pull requests (public repository).
 
-`codeql.yml` runs CodeQL (C#, JavaScript, workflows) on public repositories.
+CodeQL runs through GitHub's *default setup* (Settings → Code security → Code scanning): C#, JavaScript, Go and the workflows, on every push and pull request and weekly.
 
 ### Runners
 
@@ -138,8 +138,8 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
    the public Sigstore log): `cosign generate-key-pair` and store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
    secrets; publish `cosign.pub` with the release notes. Public repositories sign keyless automatically.
 3. **Settings → Code security**: enable Dependabot alerts and security updates, secret scanning and push
-   protection, private vulnerability reporting; CodeQL and dependency review work once the repository is
-   public (or with GitHub Code Security).
+   protection, private vulnerability reporting, and CodeQL *default setup* under Code scanning; CodeQL and
+   dependency review are free once the repository is public (or with GitHub Code Security).
 4. Protect `main`: require the CI checks and pull request reviews.
 
 Verify a released image:

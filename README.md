@@ -152,7 +152,7 @@ Releases run the tests and the image scan again before publishing:
 | Secrets in the whole git history | gitleaks |
 | Vulnerable dependencies, secrets in files, Dockerfile misconfiguration | Trivy, `dotnet list package --vulnerable` |
 | Vulnerabilities in the built images (blocking on any fixable one) | Trivy |
-| Static analysis of the C#, JavaScript and workflow code | CodeQL, .NET analyzers with warnings as errors |
+| Static analysis of the C#, JavaScript, Go and workflow code | CodeQL, .NET analyzers with warnings as errors |
 | New dependencies in pull requests | GitHub dependency review |
 | Pinned GitHub Actions (by commit), base images (by digest) and tools | Dependabot, *Pinned versions* workflow |
 | End to end: agent enrolment over mTLS, admin API refused without a token and on the agent port, codes for another server refused, mismatched keys, uploads, exports, passkey sign-in | Pebble + acme-dns + core + real agent + Playwright |
