@@ -14,7 +14,8 @@ namespace EasyCert.Web.Services;
 /// </summary>
 public sealed class BreakGlass
 {
-    public const int MinimumFilePasswordLength = 20;
+    /// <summary>Minimum number of characters of the secret file; a shorter one is ignored.</summary>
+    public const int MinimumFileLength = 20;
 
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     private readonly byte[]? _fileHash;
@@ -31,13 +32,13 @@ public sealed class BreakGlass
         }
 
         var password = File.ReadAllText(file).Trim();
-        if (password.Length >= MinimumFilePasswordLength)
+        if (password.Length >= MinimumFileLength)
         {
             _fileHash = SHA512.HashData(Encoding.UTF8.GetBytes(password));
         }
         else if (password.Length > 0)
         {
-            logger.LogError("The break-glass password file (EasyCert__BreakGlass__PasswordFile) holds fewer than {Length} characters: it is ignored.", MinimumFilePasswordLength);
+            logger.LogError("The break-glass password file (EasyCert__BreakGlass__PasswordFile) holds fewer than {Length} characters: it is ignored.", MinimumFileLength);
         }
     }
 
