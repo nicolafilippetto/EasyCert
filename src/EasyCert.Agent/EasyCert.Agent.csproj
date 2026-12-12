@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
   <PropertyGroup>
-    <Description>EasyCert agent: installs certificates on this server (IIS, Windows store, Tomcat, folders).</Description>
+    <Description>EasyCert agent: installs certificates on this server (IIS, Windows store, Tomcat, folders, Entra application proxy).</Description>
     <AssemblyName>easycert-agent</AssemblyName>
     <RootNamespace>EasyCert.Agent</RootNamespace>
     <OutputType>Exe</OutputType>

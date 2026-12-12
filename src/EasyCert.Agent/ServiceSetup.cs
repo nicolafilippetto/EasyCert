@@ -329,6 +329,16 @@ public static class ServiceSetup
 
         if (purge)
         {
+            try
+            {
+                // On Windows the Entra ID sign-in key lives in the machine key store, not in the state folder.
+                Entra.EntraCredentialStore.ForThisSystem(paths.StateDirectory).DeleteAll();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+            {
+                log("Could not delete the Microsoft Entra ID sign-in certificate: " + ex.Message);
+            }
+
             DeleteDirectory(paths.StateDirectory);
             if (File.Exists(paths.ConfigFile))
             {

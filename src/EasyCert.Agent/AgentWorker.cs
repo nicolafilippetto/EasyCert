@@ -20,6 +20,7 @@ public sealed class AgentWorker : BackgroundService
     private readonly ILogger<AgentWorker> _logger;
     private readonly SemaphoreSlim _wake = new(0, 1);
     private TimeSpan _poll = TimeSpan.FromSeconds(60);
+    private DateTimeOffset _nextEntraCheck;
 
     public AgentWorker(IOptionsMonitor<AgentOptions> options, InstallerRegistry installers, CommandRunner runner, Updater updater, ILogger<AgentWorker> logger)
     {
@@ -122,6 +123,8 @@ public sealed class AgentWorker : BackgroundService
             _logger.LogInformation("Renewed the agent identity certificate");
         }
 
+        await RenewEntraSignInAsync(opts, ct);
+
         var state = stateStore.Load();
         var reports = state.PendingReports.ToList();
         var scheduled = state.Grants
@@ -170,6 +173,28 @@ public sealed class AgentWorker : BackgroundService
         if (response.Update is not null && opts.AllowUpdates)
         {
             await _updater.TryUpdateAsync(server, response.Update, ct);
+        }
+    }
+
+    /// <summary>Renews the Microsoft Entra ID sign-in certificate before it expires (checked hourly).</summary>
+    private async Task RenewEntraSignInAsync(AgentOptions opts, CancellationToken ct)
+    {
+        if (opts.Entra is not { IsConfigured: true } entra || DateTimeOffset.UtcNow < _nextEntraCheck)
+        {
+            return;
+        }
+
+        _nextEntraCheck = DateTimeOffset.UtcNow.AddHours(1);
+        try
+        {
+            if (await Entra.EntraConnection.ForThisSystem(opts).RenewIfNeededAsync(entra, ct) is { } done)
+            {
+                _logger.LogInformation("Microsoft Entra ID: {Result}", done);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Microsoft Entra ID: renewing the sign-in certificate failed; retried tomorrow");
         }
     }
 
@@ -403,7 +428,7 @@ public sealed class AgentWorker : BackgroundService
             await _runner.RunHookAsync("Pre", target.PreCommand, placeholders, ct);
         }
 
-        var result = await installer.InstallAsync(new InstallContext(target, grant, material, bundle), ct);
+        var result = await installer.InstallAsync(new InstallContext(target, grant, material, bundle, opts), ct);
         if (target.PostCommand is not null)
         {
             await _runner.RunHookAsync("Post", target.PostCommand, placeholders, ct);

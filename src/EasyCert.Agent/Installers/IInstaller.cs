@@ -3,7 +3,7 @@ using EasyCert.Crypto;
 
 namespace EasyCert.Agent.Installers;
 
-public sealed record InstallContext(TargetOptions Target, CertificateGrant Grant, CertificateMaterial Material, CertificateBundle Bundle)
+public sealed record InstallContext(TargetOptions Target, CertificateGrant Grant, CertificateMaterial Material, CertificateBundle Bundle, AgentOptions? Agent = null)
 {
     public PathGuard Guard { get; } = PathGuard.ForTarget(Target);
 }

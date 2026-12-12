@@ -207,6 +207,10 @@ internal static partial class GuiApp
                 var options = ConfigFile.Load(paths.ConfigFile).Options;
                 Snap(new WindowForm(null, options), outputDirectory, "5-window-server");
                 Snap(new WindowForm("mail.example.com", options), outputDirectory, "6-window-certificate");
+                var entra = new TargetOptions { Type = TargetTypes.EntraAppProxy, Applications = ["11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"] };
+                options.Entra = new EntraOptions { TenantId = Guid.Empty.ToString(), ClientId = Guid.Empty.ToString(), ObjectId = Guid.Empty.ToString() };
+                Snap(new TargetForm("apps.example.com", entra, registry, [], options), outputDirectory, "7-target-entra");
+                Snap(new EntraForm(paths), outputDirectory, "8-entra");
                 Directory.Delete(demo, recursive: true);
                 exitCode = 0;
             }

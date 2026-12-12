@@ -51,6 +51,17 @@ package it downloads.
   short-lived client certificate (90 days by default) renewed automatically over the authenticated channel.
 - Disabling or deleting an agent in the portal cuts it off at its next request.
 
+## Entra ID access stays on the agent (beta)
+
+The Entra application proxy destination needs write access to app registrations. That access belongs to the
+agent, never to the EasyCert server: the agent signs in as its own app registration with a certificate whose
+RSA 3072 key it creates locally (a non-exportable CNG machine key on Windows, a `0600` file on Linux) and
+whose public part only is uploaded to Entra. The recommended permission is `Application.ReadWrite.OwnedBy`,
+limited to the application proxy apps the agent's app owns. The server only ever sends the certificate, as
+for any other destination; the PFX uploaded to Entra exists in memory only, with a one-time random password,
+and only goes to apps whose external URL the certificate covers. The sign-in certificate is renewed by the
+agent itself (`addKey` with a proof of possession) 60 days before its five years run out.
+
 ## Portal
 
 - **Passkeys only** (WebAuthn, user verification and discoverable credentials required). Accounts are created by
@@ -100,6 +111,7 @@ allowed to reach the portal. It does not sign in and changes nothing.
 | Admin API token | `shared` volume, mode `0600`, generated at first start |
 | Break-glass password | PBKDF2 hash in the portal database (or a Docker secret file, if you choose) |
 | Agent update signing key | GitHub Actions secret `AGENT_UPDATE_SIGNING_KEY` only |
+| Agent sign-in key for Entra ID (beta) | On the agent's server only: non-exportable machine key (Windows) or `0600` file (Linux) |
 
 The repository contains no secrets; gitleaks scans its whole history in CI. A copy of the volumes alone, such
 as a backup, does not reveal the private keys: the master key is needed too. Keep it in a password vault,

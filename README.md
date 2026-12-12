@@ -54,9 +54,14 @@ buy), and its small agent installs them on each server, in the window you choose
 - **Agents for Windows and Linux** (.NET, single executable). On Windows: download it from the portal,
   double-click, type the EasyCert address and the association code; a small window then lets you pick the
   **IIS websites**, the **certificate store**, **folders** (PEM, PFX, DER) or **Tomcat** for each certificate.
-  Silent installation for scripts too. On Linux: **one command** copied from the portal, then
+  Silent installation for scripts too. Commands before and after (an .exe, a .bat, a PowerShell or shell
+  script) restart what needs it. On Linux: **one command** copied from the portal, then
   `sudo easycert-agent setup`. Agents only connect *out* to EasyCert over mutual TLS, report the result of
   every installation and **update themselves with signed packages**.
+- **Entra ID application proxy (beta)**: the agent can also replace the custom domain certificate of
+  Microsoft Entra application proxy apps, which Entra does not renew. It signs in to Entra ID as its own app
+  registration, with a certificate whose key never leaves the server (and that it renews itself every five
+  years): the EasyCert server never gets any access to your tenant.
 - **The portal authorizes, the server decides**: in the portal you choose which certificates a server may
   receive; where they go and which commands run is chosen only on the server itself. EasyCert cannot run
   commands on your servers.
@@ -166,7 +171,7 @@ vulnerability privately.
 | | |
 |---|---|
 | [Installation and operations](docs/installation.md) | DNS delegation, first-run setup, portal certificate, backups, upgrades |
-| [Agent](docs/agent.md) | Installing on Windows/Linux, choosing IIS sites, store, folders and Tomcat |
+| [Agent](docs/agent.md) | Installing on Windows/Linux, choosing IIS sites, store, folders, Tomcat, commands and Entra application proxy |
 | [Architecture](docs/architecture.md) | Components, protocols, data |
 | [Security](docs/security.md) | Threat model, cryptography, post-quantum |
 | [Development](docs/development.md) | Building, tests (Pebble), CI, releases and signing keys |
