@@ -3,7 +3,7 @@
 #     the AGENT_UPDATE_SIGNING_KEY secret (see tools/new-update-signing-key.sh);
 #   - images: core, web and acme-dns for amd64 and arm64 on GHCR, with SBOM and provenance,
 #     signed with cosign (keyless on public repositories, COSIGN_PRIVATE_KEY otherwise);
-#   - a GitHub release with the agents, the signed manifest and checksums.
+#   - a GitHub release with the agents, the signed manifest, the deployment files and checksums.
 name: Release
 
 on:
@@ -172,6 +172,23 @@ jobs:
         with:
           name: agent-updates
           path: agent-updates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: src
+          sparse-checkout: deploy
+      - name: Deployment files
+        # docker-compose.yml, .env.example (pinned to this version), setup.sh and the acme-dns template.
+        env:
+          VERSION: ${{ needs.agents.outputs.version }}
+        run: |
+          mkdir -p bundle/easycert/acme-dns
+          cp src/deploy/docker-compose.yml src/deploy/setup.sh bundle/easycert/
+          cp src/deploy/acme-dns/config.cfg.template bundle/easycert/acme-dns/
+          sed "s/^EASYCERT_VERSION=.*/EASYCERT_VERSION=${VERSION}/" src/deploy/.env.example >bundle/easycert/.env.example
+          grep -qx "EASYCERT_VERSION=${VERSION}" bundle/easycert/.env.example
+          chmod 755 bundle/easycert/setup.sh
+          tar -czf "release/easycert-deploy-${VERSION}.tar.gz" -C bundle --owner=0 --group=0 easycert
       - name: Checksums
         run: |
           if [ -f agent-updates/manifest.json ]; then cp agent-updates/manifest.json release/agent-update-manifest.json; fi

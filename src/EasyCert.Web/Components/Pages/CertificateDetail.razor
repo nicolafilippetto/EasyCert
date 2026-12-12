@@ -139,7 +139,7 @@
     @if (IsPortal(c))
     {
         <div class="alert success">
-            <strong>This certificate secures this portal</strong> (https://@WebOptions.Value.PublicHostname): its renewals are picked up within an hour.
+            <strong>This certificate secures this portal</strong> (@WebOptions.Value.PublicBaseUrl()): its renewals are picked up within an hour.
             @if (IsAdmin)
             {
                 <button class="btn small" style="margin-left:.5rem" disabled="@Busy" @onclick="BackToSelfSigned">Back to the self-signed certificate</button>

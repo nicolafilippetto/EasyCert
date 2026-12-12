@@ -18,7 +18,19 @@ public sealed class WebOptions
     /// <summary>Host name users type in the browser; also the passkey relying party id.</summary>
     public string? PublicHostname { get; set; }
 
+    /// <summary>
+    /// Port users type in the browser (the port Docker publishes, PORTAL_PORT). Only used to build links:
+    /// the portal itself listens on <see cref="HttpsPort"/> inside the container.
+    /// </summary>
+    public int PublicPort { get; set; } = 443;
+
+    /// <summary>Port the portal listens on inside the container.</summary>
     public int HttpsPort { get; set; } = 8443;
+
+    /// <summary>The address users open, e.g. https://easycert.example.internal or https://easycert.example.internal:9443; null without a host name.</summary>
+    public string? PublicBaseUrl() => string.IsNullOrWhiteSpace(PublicHostname)
+        ? null
+        : PublicPort is 443 or <= 0 ? $"https://{PublicHostname}" : $"https://{PublicHostname}:{PublicPort}";
 
     /// <summary>
     /// Client networks allowed to reach the portal (CIDR). Default: loopback and private ranges.

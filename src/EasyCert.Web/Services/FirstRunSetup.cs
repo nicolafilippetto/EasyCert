@@ -60,7 +60,7 @@ public sealed class FirstRunSetup
     }
 
     /// <summary>Called at start-up: creates and logs a code if the setup is needed.</summary>
-    public async Task InitializeAsync(WebDbContext db, string? publicHostname)
+    public async Task InitializeAsync(WebDbContext db, string? publicBaseUrl)
     {
         Needed = await IsNeededAsync(db);
         if (!Needed)
@@ -76,7 +76,7 @@ public sealed class FirstRunSetup
             _failures = 0;
         }
 
-        var url = string.IsNullOrWhiteSpace(publicHostname) ? "/setup" : $"https://{publicHostname}/setup";
+        var url = string.IsNullOrWhiteSpace(publicBaseUrl) ? "/setup" : publicBaseUrl.TrimEnd('/') + "/setup";
         _logger.LogWarning(
             "First-run setup: open {Url} and enter the setup code {Code}. It is valid for {Minutes} minutes and {Attempts} attempts; restart the portal for a new one.",
             url, code, (int)CodeLifetime.TotalMinutes, MaxAttempts);

@@ -115,7 +115,11 @@ git clone https://github.com/nicolafilippetto/EasyCert.git easycert && cd easyce
 docker compose pull && docker compose up -d
 ```
 
-The stack uses the signed release images from GitHub Container Registry. Prefer Portainer? The same
+The stack uses the signed release images from GitHub Container Registry. The templates are in
+[`deploy/`](deploy): [`docker-compose.yml`](deploy/docker-compose.yml) and [`.env.example`](deploy/.env.example)
+(shown in full in the [installation guide](docs/installation.md#templates)); each release also has them in
+`easycert-deploy-<version>.tar.gz`, if you prefer not to clone the repository. The portal (443) and agent
+(8443) ports can be changed in `.env` (`PORTAL_PORT`, `AGENT_PORT`). Prefer Portainer? The same
 `docker-compose.yml` works as a stack: see [Portainer](docs/installation.md#portainer).
 
 1. **Delegate the acme-dns zone** in your parent DNS zone, once (`acme.example.com NS ns-acme.example.com`
