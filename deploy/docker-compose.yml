@@ -1,7 +1,7 @@
 # EasyCert: three containers on one host.
 #   acme-dns  answers DNS-01 challenges: port 53 is the only one meant for the Internet
-#   core      ACME client, renewals, SQLite, agent API (mTLS, port 8443 on the internal network)
-#   web       portal (HTTPS 443 on the internal network), passkeys, IP filter, break-glass
+#   core      ACME client, renewals, SQLite, agent API (mTLS, AGENT_PORT, default 8443, on the internal network)
+#   web       portal (HTTPS, PORTAL_PORT, default 443, on the internal network), passkeys, IP filter, break-glass
 #
 # Prepare with deploy/setup.sh, then: docker compose up -d
 # The release images are used (ghcr.io); to build from source add docker-compose.build.yml (see .env.example).
@@ -29,9 +29,10 @@ services:
     restart: unless-stopped
     depends_on: [acme-dns]
     ports:
-      - "${AGENT_BIND:-0.0.0.0}:8443:8443"
+      - "${AGENT_BIND:-0.0.0.0}:${AGENT_PORT:-8443}:8443"
     environment:
-      EasyCert__AgentEndpoint__PublicUrl: https://${EASYCERT_HOSTNAME}:8443
+      # The address agents use: the published port, not the one inside the container.
+      EasyCert__AgentEndpoint__PublicUrl: https://${EASYCERT_HOSTNAME}:${AGENT_PORT:-8443}
       EasyCert__AcmeDns__ApiUrl: http://acme-dns:80/
       EasyCert__AcmeDns__Zone: ${ACMEDNS_ZONE}
       # E-mail alerts are configured in the portal (E-mail alerts page).
@@ -51,11 +52,12 @@ services:
     restart: unless-stopped
     depends_on: [core]
     ports:
-      - "${PORTAL_BIND:-0.0.0.0}:443:8443"
+      - "${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-443}:8443"
     environment:
       EasyCert__CoreUrl: http://core:8080/
       EasyCert__CoreApiTokenFile: /shared/core-api-token
       EasyCert__PublicHostname: ${EASYCERT_HOSTNAME}
+      EasyCert__PublicPort: ${PORTAL_PORT:-443}
       EasyCert__AllowedNetworks__0: ${PORTAL_ALLOWED_NETWORKS:-}
       # Once EasyCert has issued a certificate named "portal", the portal serves it (refreshed hourly).
       EasyCert__Tls__CoreCertificateName: portal

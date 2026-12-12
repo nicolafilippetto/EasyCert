@@ -125,7 +125,8 @@ portal or the release, check it against `SHA256SUMS`, then
 `sudo ./easycert-agent-linux-x64 install --server easycert.example.internal --code EC1.…`.
 
 The address can be a host name, an IP address, `host:port` or a full `https://` URL; without a port, 8443 is
-used. The address does not have to match the EasyCert certificate: trust comes from the pinned EasyCert CA.
+used. If EasyCert publishes the agent API on another port (`AGENT_PORT`), add it: the portal shows the full
+address under **Servers → Add a server**. The address does not have to match the EasyCert certificate: trust comes from the pinned EasyCert CA.
 
 ## Configuration file
 

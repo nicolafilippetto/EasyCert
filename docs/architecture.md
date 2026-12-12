@@ -5,8 +5,8 @@ EasyCert runs as three containers on one host, plus an agent on every server tha
 | Component | Role | Listens on |
 |---|---|---|
 | **acme-dns** | Authoritative DNS server for a small zone (for example `acme.example.com`). Serves the TXT records of DNS-01 challenges. | 53/udp+tcp (Internet), 80 (internal Docker network, API used only by the core) |
-| **core** | ACME client, renewal scheduler, SQLite database, internal CA for agents, e-mail alerts. | 8080 (admin API, Docker network only), 8443 (agent API, mTLS) |
-| **web** | Portal: dashboard, certificates, servers, domains, CA accounts, users, activity log. | 8443 inside the container, published as 443 |
+| **core** | ACME client, renewal scheduler, SQLite database, internal CA for agents, e-mail alerts. | 8080 (admin API, Docker network only), 8443 (agent API, mTLS, published as `AGENT_PORT`) |
+| **web** | Portal: dashboard, certificates, servers, domains, CA accounts, users, activity log. | 8443 inside the container, published as 443 (`PORTAL_PORT`) |
 | **agent** | Windows service / systemd unit on each server. Fetches its certificates and installs them. | nothing: outbound connections only |
 
 ## Issuing a certificate (DNS-01 through acme-dns)

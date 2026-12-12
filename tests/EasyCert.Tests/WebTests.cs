@@ -132,11 +132,20 @@ public sealed class WebTests : IDisposable
         Assert.NotEqual(BreakGlass.Generate(), BreakGlass.Generate());
     }
 
+    [Theory]
+    [InlineData("certs.example.com", 443, "https://certs.example.com")]
+    [InlineData("certs.example.com", 9443, "https://certs.example.com:9443")]
+    [InlineData(null, 9443, null)]
+    public void Public_base_url_includes_a_port_other_than_443(string? host, int port, string? expected)
+    {
+        Assert.Equal(expected, new WebOptions { PublicHostname = host, PublicPort = port }.PublicBaseUrl());
+    }
+
     private static async Task<(FirstRunSetup Setup, string Code)> StartSetupAsync(TestPortal portal, FakeClock? clock = null)
     {
         var logger = new CapturingLogger<FirstRunSetup>();
         var setup = new FirstRunSetup(logger, clock ?? new FakeClock());
-        await setup.InitializeAsync(portal.Db, "certs.example.com");
+        await setup.InitializeAsync(portal.Db, "https://certs.example.com");
         var line = Assert.Single(logger.Messages, m => m.Contains("setup code", StringComparison.Ordinal));
         Assert.Contains("https://certs.example.com/setup", line, StringComparison.Ordinal);
         var code = System.Text.RegularExpressions.Regex.Match(line, "[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}").Value;

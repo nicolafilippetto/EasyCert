@@ -33,6 +33,6 @@ internal static class Bootstrap
         }
 
         var options = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<WebOptions>>().Value;
-        await scope.ServiceProvider.GetRequiredService<FirstRunSetup>().InitializeAsync(db, options.PublicHostname);
+        await scope.ServiceProvider.GetRequiredService<FirstRunSetup>().InitializeAsync(db, options.PublicBaseUrl());
     }
 }
