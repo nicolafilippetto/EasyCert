@@ -16,9 +16,9 @@ You need four files from the [`deploy`](../deploy) folder: `docker-compose.yml`,
 and `acme-dns/config.cfg.template`. Get them in one of these ways:
 
 ```bash
-# A) from a release (0.5.0 and later): the files only, with EASYCERT_VERSION already set to that version
+# A) from a release (0.4.1 and later): the files only, with EASYCERT_VERSION already set to that version
 #    (see https://github.com/nicolafilippetto/EasyCert/releases for the latest one)
-V=0.5.0
+V=0.4.1
 curl -fsSLO https://github.com/nicolafilippetto/EasyCert/releases/download/v$V/easycert-deploy-$V.tar.gz
 tar -xzf easycert-deploy-$V.tar.gz && cd easycert
 
