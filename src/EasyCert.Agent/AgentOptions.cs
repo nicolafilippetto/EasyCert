@@ -40,6 +40,12 @@ public sealed class AgentOptions
     /// </summary>
     public string? InstallWindow { get; set; }
 
+    /// <summary>
+    /// Connection to Microsoft Entra ID (beta), for the EntraAppProxy destinations: the app registration
+    /// this agent signs in as. Its sign-in certificate is kept by the agent, never in this file.
+    /// </summary>
+    public EntraOptions? Entra { get; set; }
+
     /// <summary>Per certificate name: its own window, or "immediate"; overrides <see cref="InstallWindow"/>.</summary>
     public Dictionary<string, string> InstallWindows { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -65,12 +71,29 @@ public static class TargetTypes
     public const string WindowsCertStore = "WindowsCertStore";
     public const string Folder = "Folder";
     public const string Tomcat = "Tomcat";
+    public const string EntraAppProxy = "EntraAppProxy";
+}
+
+/// <summary>The app registration in Microsoft Entra ID the agent signs in as (Overview page of the app registration).</summary>
+public sealed class EntraOptions
+{
+    /// <summary>Directory (tenant) ID.</summary>
+    public string TenantId { get; set; } = "";
+
+    /// <summary>Application (client) ID.</summary>
+    public string ClientId { get; set; } = "";
+
+    /// <summary>Object ID of the app registration: needed to renew its own sign-in certificate.</summary>
+    public string ObjectId { get; set; } = "";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsConfigured => Guid.TryParse(TenantId, out _) && Guid.TryParse(ClientId, out _) && Guid.TryParse(ObjectId, out _);
 }
 
 /// <summary>One place a certificate is installed to.</summary>
 public sealed class TargetOptions
 {
-    /// <summary>Iis, WindowsCertStore, Folder or Tomcat.</summary>
+    /// <summary>Iis, WindowsCertStore, Folder, Tomcat or EntraAppProxy.</summary>
     public string Type { get; set; } = "";
 
     /// <summary>Optional: refuse certificates whose names are not covered by these patterns (e.g. "*.example.com").</summary>
@@ -108,6 +131,12 @@ public sealed class TargetOptions
 
     /// <summary>Iis (advanced): extra HTTP.sys IP bindings "ip:port" (e.g. "0.0.0.0:443").</summary>
     public List<string> IpBindings { get; set; } = [];
+
+    /// <summary>
+    /// EntraAppProxy: the application proxy apps whose custom domain certificate is replaced, by the
+    /// Object ID or the Application (client) ID of their app registration.
+    /// </summary>
+    public List<string> Applications { get; set; } = [];
 
     public CommandOptions? PreCommand { get; set; }
 

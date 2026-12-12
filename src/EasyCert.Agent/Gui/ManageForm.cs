@@ -68,7 +68,8 @@ internal sealed class ManageForm : Form
             Ui.Button("Close", (_, _) => Close()),
             Ui.Button("Refresh", (_, _) => Reload()),
             Ui.Button("Restart service", (_, _) => RestartService()),
-            Ui.Button("Server installation window…", (_, _) => ChangeWindow(null)));
+            Ui.Button("Server installation window…", (_, _) => ChangeWindow(null)),
+            Ui.Button("Entra ID (beta)…", (_, _) => EditEntra()));
 
         // Docked controls are laid out from the last added: fill first, then the edges.
         Controls.Add(Ui.Body(split, _status, bottom));
@@ -191,7 +192,7 @@ internal sealed class ManageForm : Form
             return;
         }
 
-        using var dialog = new TargetForm(name, null, _registry, Config().Options.AllowedPaths);
+        using var dialog = new TargetForm(name, null, _registry, Config().Options.AllowedPaths, Config().Options);
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             Change(name, targets => targets.Add(dialog.Result!));
@@ -213,7 +214,7 @@ internal sealed class ManageForm : Form
             return;
         }
 
-        using var dialog = new TargetForm(name, targets[index], _registry, config.Options.AllowedPaths);
+        using var dialog = new TargetForm(name, targets[index], _registry, config.Options.AllowedPaths, config.Options);
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             Change(name, t => t[index] = dialog.Result!);
@@ -268,6 +269,15 @@ internal sealed class ManageForm : Form
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Ui.Error(this, "Could not save the configuration: " + ex.Message);
+        }
+    }
+
+    private void EditEntra()
+    {
+        using var dialog = new EntraForm(_paths);
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            Reload();
         }
     }
 

@@ -119,6 +119,21 @@ public sealed class ConfigFile
         }
     }
 
+    /// <summary>The Microsoft Entra ID connection; null removes it.</summary>
+    public void SetEntra(EntraOptions? entra)
+    {
+        var existing = Agent.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, "Entra", StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            Agent.Remove(existing);
+        }
+
+        if (entra is not null)
+        {
+            Agent["Entra"] = new JsonObject { ["TenantId"] = entra.TenantId, ["ClientId"] = entra.ClientId, ["ObjectId"] = entra.ObjectId };
+        }
+    }
+
     public void SetStateDirectory(string? directory)
     {
         if (string.IsNullOrEmpty(directory))

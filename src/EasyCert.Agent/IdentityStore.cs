@@ -53,7 +53,7 @@ public sealed class IdentityStore(string stateDirectory)
 
     public X509Certificate2 LoadCa() => X509CertificateLoader.LoadCertificateFromFile(CaPath);
 
-    private static void WriteSecret(string path, string pem)
+    internal static void WriteSecret(string path, string pem)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -66,7 +66,7 @@ public sealed class IdentityStore(string stateDirectory)
         }
     }
 
-    private static string ReadSecret(string path)
+    internal static string ReadSecret(string path)
     {
         var bytes = File.ReadAllBytes(path);
         return OperatingSystem.IsWindows()

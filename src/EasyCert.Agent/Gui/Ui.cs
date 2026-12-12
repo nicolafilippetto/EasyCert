@@ -224,6 +224,42 @@ internal static class Ui
         return bar;
     }
 
+    /// <summary>A "More information" link that opens <paramref name="text"/> in a window.</summary>
+    public static LinkLabel HelpLink(string title, string text, string linkText = "More information")
+    {
+        var link = new LinkLabel { Text = linkText, AutoSize = true, LinkColor = Accent, Margin = new Padding(0, 0, 0, 4) };
+        link.LinkClicked += (_, _) => ShowHelp(link.FindForm(), title, text);
+        return link;
+    }
+
+    /// <summary>A text in a resizable window, selectable so that examples can be copied.</summary>
+    public static void ShowHelp(IWin32Window? owner, string title, string text)
+    {
+        using var form = new Form();
+        SetUp(form, $"{title} – {Title}", new Size(760, 560));
+        form.MinimizeBox = false;
+        form.ShowInTaskbar = false;
+        form.StartPosition = FormStartPosition.CenterParent;
+        var box = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Dock = DockStyle.Fill,
+            BackColor = Color.White,
+            Font = new Font(FontFamily.GenericMonospace, form.Font.Size),
+            Text = text.ReplaceLineEndings("\r\n"),
+        };
+        var close = Button("Close", (_, _) => form.Close(), primary: true);
+        form.AcceptButton = close;
+        form.CancelButton = close;
+        form.Controls.Add(box);
+        form.Controls.Add(ButtonBar(close));
+        form.Shown += (_, _) => box.Select(0, 0);
+        form.ShowDialog(owner);
+    }
+
     public static void Error(IWin32Window owner, string message)
         => MessageBox.Show(owner, message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
 

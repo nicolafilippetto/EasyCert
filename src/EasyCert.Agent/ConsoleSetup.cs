@@ -1,4 +1,5 @@
 using System.Globalization;
+using EasyCert.Agent.Entra;
 using EasyCert.Agent.Installers;
 
 namespace EasyCert.Agent;
@@ -120,6 +121,11 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
             output.WriteLine($"Last error:    {Paint(error, Kind.Failed)}");
         }
 
+        if (options.Entra is not null)
+        {
+            output.WriteLine($"Entra ID:      tenant {options.Entra.TenantId}, app {options.Entra.ClientId}; {EntraText.SignInStatus(EntraCredentialStore.ForThisSystem(options.ResolveStateDirectory()))}");
+        }
+
         output.WriteLine();
         var entries = Entries(config);
         output.WriteLine(entries.Count == 0 ? "No certificate is allowed for this server yet: allow some in the portal (Servers → Certificates)." : Bold("Certificates:"));
@@ -172,6 +178,7 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
 
             output.WriteLine($"  w) installation window of this server: {AgentWorker.WindowDescription(config.Options, "") ?? "as soon as received"}");
             output.WriteLine("  n) another certificate, by name");
+            output.WriteLine($"  e) Microsoft Entra ID connection (beta): {(config.Options.Entra is { IsConfigured: true } ? "connected" : "not connected")}");
             output.WriteLine("  q) quit");
             var choice = Ask("Choose");
             if (choice is null or "q" or "Q" or "0")
@@ -188,6 +195,10 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
                     config.Save();
                     output.WriteLine(Paint(window is null ? "Saved: new versions are installed as soon as they are received." : $"Saved: new versions are installed {window}.", Kind.Ok));
                 }
+            }
+            else if (choice is "e" or "E")
+            {
+                EditEntra();
             }
             else if (choice is "n" or "N")
             {
@@ -270,6 +281,104 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         }
     }
 
+    /// <summary>The Microsoft Entra ID connection: the app registration's IDs, the sign-in certificate, a test.</summary>
+    private void EditEntra()
+    {
+        while (true)
+        {
+            var options = config.Options;
+            var store = EntraCredentialStore.ForThisSystem(options.ResolveStateDirectory());
+            var entra = options.Entra;
+            output.WriteLine();
+            output.WriteLine(Bold("Microsoft Entra ID (beta)") + ": replaces the certificate of application proxy apps with a custom domain.");
+            output.WriteLine(entra is null
+                ? "  App registration: not set"
+                : $"  App registration: tenant {entra.TenantId}, client {entra.ClientId}, object {entra.ObjectId}");
+            output.WriteLine($"  {EntraText.SignInStatus(store)}");
+            output.WriteLine("  h) how to set it up in Entra ID (step by step)");
+            output.WriteLine("  i) enter the IDs of the agent's app registration");
+            output.WriteLine($"  c) {(store.LoadState().Current is null ? "create the sign-in certificate" : "create a NEW sign-in certificate (replaces the current one)")}");
+            output.WriteLine("  t) test the connection");
+            output.WriteLine("  d) disconnect");
+            output.WriteLine("  b) back");
+            switch (Ask("Choose"))
+            {
+                case null or "b" or "B":
+                    return;
+                case "h" or "H":
+                    output.WriteLine();
+                    output.WriteLine(EntraText.SetupHelp);
+                    break;
+                case "i" or "I":
+                    var ids = new EntraOptions
+                    {
+                        TenantId = Ask("Directory (tenant) ID", entra?.TenantId) ?? "",
+                        ClientId = Ask("Application (client) ID", entra?.ClientId) ?? "",
+                        ObjectId = Ask("Object ID", entra?.ObjectId) ?? "",
+                    };
+                    if (!ids.IsConfigured)
+                    {
+                        output.WriteLine(Paint("Not saved: the three IDs look like 00000000-0000-0000-0000-000000000000 (Overview page of the app registration).", Kind.Failed));
+                        break;
+                    }
+
+                    config.SetEntra(ids);
+                    config.Save();
+                    output.WriteLine(Paint("Saved.", Kind.Ok));
+                    break;
+                case "c" or "C":
+                    var state = store.LoadState();
+                    if (state.Current is not null && Ask("The current certificate is deleted: the agent cannot sign in until the new one is uploaded. Continue? (yes/no)", "no") != "yes")
+                    {
+                        break;
+                    }
+
+                    var thumbprint = store.Create(DateTimeOffset.UtcNow);
+                    foreach (var old in new[] { state.Current, state.Previous }.OfType<string>())
+                    {
+                        store.Delete(old);
+                    }
+
+                    store.SaveState(new EntraCredentialState { Current = thumbprint });
+                    using (var cert = store.LoadCurrent()!)
+                    {
+                        var path = store.WritePublicCertificate(cert);
+                        output.WriteLine(Paint($"Created the sign-in certificate {thumbprint} (valid until {cert.NotAfter:yyyy-MM-dd}).", Kind.Ok));
+                        output.WriteLine($"Upload it to the app registration (Certificates & secrets > Certificates > Upload certificate): {path}");
+                        output.WriteLine("or save this text as a .cer file (public certificate, no private key):");
+                        output.WriteLine(cert.ExportCertificatePem());
+                    }
+
+                    break;
+                case "t" or "T" when entra is { IsConfigured: true }:
+                    try
+                    {
+                        using var client = new EntraConnection(store).ConnectAsync(entra, CancellationToken.None).GetAwaiter().GetResult();
+                        output.WriteLine(Paint("The agent signed in to Microsoft Entra ID.", Kind.Ok));
+                    }
+                    catch (Exception ex) when (ex is EntraException or HttpRequestException or TaskCanceledException or System.Security.Cryptography.CryptographicException)
+                    {
+                        output.WriteLine(Paint(ex.Message, Kind.Failed));
+                    }
+
+                    break;
+                case "t" or "T":
+                    output.WriteLine(Paint("Enter the IDs of the app registration first (i).", Kind.Failed));
+                    break;
+                case "d" or "D":
+                    if (Ask("Delete the sign-in certificate and the connection? Entra destinations stop working. (yes/no)", "no") == "yes")
+                    {
+                        store.DeleteAll();
+                        config.SetEntra(null);
+                        config.Save();
+                        output.WriteLine(Paint("Disconnected. Remove the certificate from the app registration too.", Kind.Ok));
+                    }
+
+                    break;
+            }
+        }
+    }
+
     private void Save(string name, List<TargetOptions> targets)
     {
         config.SetTargets(name, targets);
@@ -295,8 +404,8 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
     private TargetOptions? AskTarget(string name)
     {
         var types = OperatingSystem.IsWindows()
-            ? new[] { (TargetTypes.Iis, "IIS site(s)"), (TargetTypes.WindowsCertStore, "Windows certificate store"), (TargetTypes.Folder, "Folder (PEM, PFX, DER)"), (TargetTypes.Tomcat, "Tomcat keystore") }
-            : [(TargetTypes.Folder, "Folder (PEM, PFX, DER)"), (TargetTypes.Tomcat, "Tomcat keystore or PEM files")];
+            ? new[] { (TargetTypes.Iis, "IIS site(s)"), (TargetTypes.WindowsCertStore, "Windows certificate store"), (TargetTypes.Folder, "Folder (PEM, PFX, DER)"), (TargetTypes.Tomcat, "Tomcat keystore"), (TargetTypes.EntraAppProxy, "Entra application proxy apps (beta)") }
+            : [(TargetTypes.Folder, "Folder (PEM, PFX, DER)"), (TargetTypes.Tomcat, "Tomcat keystore or PEM files"), (TargetTypes.EntraAppProxy, "Entra application proxy apps (beta)")];
         for (var i = 0; i < types.Length; i++)
         {
             output.WriteLine($"  {i + 1}) {types[i].Item2}");
@@ -331,6 +440,15 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
             case TargetTypes.WindowsCertStore:
                 target.StoreName = Choose("Store", WindowsStoreInstaller.Stores, "My");
                 break;
+            case TargetTypes.EntraAppProxy:
+                if (config.Options.Entra is not { IsConfigured: true })
+                {
+                    output.WriteLine(Paint("Connect the agent to Microsoft Entra ID first (e in the main menu).", Kind.Failed));
+                }
+
+                target.Applications = (Ask("Applications: Object ID or Application (client) ID of each app registration, separated by commas") ?? "")
+                    .Split([',', ';', ' '], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                break;
             case TargetTypes.Iis:
                 var sites = IisSites.Read();
                 for (var i = 0; i < sites.Count; i++)
@@ -347,8 +465,9 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
 
         try
         {
-            target.PreCommand = TargetText.ParseCommand(Ask("Command to run BEFORE installing (full path and arguments, empty for none)", ""));
-            target.PostCommand = TargetText.ParseCommand(Ask("Command to run AFTER installing, e.g. /usr/bin/systemctl reload nginx (empty for none)", ""));
+            output.WriteLine("Commands: full path of the program, then its arguments (? for how they run and examples with .bat, PowerShell and scripts).");
+            target.PreCommand = TargetText.ParseCommand(AskCommand("Command to run BEFORE installing (empty for none)"));
+            target.PostCommand = TargetText.ParseCommand(AskCommand("Command to run AFTER installing, e.g. /usr/bin/systemctl reload nginx (empty for none)"));
         }
         catch (FormatException ex)
         {
@@ -365,6 +484,22 @@ public sealed class ConsoleSetup(ConfigFile config, InstallerRegistry installers
         }
 
         return target;
+    }
+
+    /// <summary>Asks for a command line; "?" shows how commands run, then asks again.</summary>
+    private string? AskCommand(string question)
+    {
+        while (true)
+        {
+            var answer = Ask(question, "");
+            if (answer != "?")
+            {
+                return answer;
+            }
+
+            output.WriteLine();
+            output.WriteLine(TargetText.CommandHelp);
+        }
     }
 
     private string Choose(string question, string[] values, string defaultValue)

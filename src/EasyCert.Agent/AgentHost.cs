@@ -30,6 +30,7 @@ public static class AgentHost
         builder.Services.AddSingleton<IInstaller, TomcatInstaller>();
         builder.Services.AddSingleton<IInstaller, WindowsStoreInstaller>();
         builder.Services.AddSingleton<IInstaller>(sp => new IisInstaller(sp.GetRequiredService<CommandRunner>()));
+        builder.Services.AddSingleton<IInstaller>(_ => new EntraAppProxyInstaller());
         builder.Services.AddSingleton<InstallerRegistry>();
         builder.Services.AddSingleton<Updater>();
         builder.Services.AddHostedService<AgentWorker>();

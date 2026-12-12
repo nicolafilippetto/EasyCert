@@ -6,7 +6,7 @@ public sealed class InstallerRegistry(IEnumerable<IInstaller> installers)
 
     /// <summary>All installers, for the setup screens and the commands that run without the service host.</summary>
     public static InstallerRegistry CreateDefault(CommandRunner runner)
-        => new([new FolderInstaller(), new TomcatInstaller(), new WindowsStoreInstaller(), new IisInstaller(runner)]);
+        => new([new FolderInstaller(), new TomcatInstaller(), new WindowsStoreInstaller(), new IisInstaller(runner), new EntraAppProxyInstaller()]);
 
     public IInstaller? Find(string type) => _byType.GetValueOrDefault(type);
 
@@ -36,6 +36,12 @@ public sealed class InstallerRegistry(IEnumerable<IInstaller> installers)
             {
                 problems.Add($"Installation window {key}{ex.Message} New versions are not installed until it is fixed.");
             }
+        }
+
+        if (options.Certificates.Values.Any(ts => ts.Any(t => string.Equals(t.Type, TargetTypes.EntraAppProxy, StringComparison.OrdinalIgnoreCase)))
+            && options.Entra is not { IsConfigured: true })
+        {
+            problems.Add("Entra application proxy destinations need the Microsoft Entra ID connection (Agent:Entra: TenantId, ClientId, ObjectId).");
         }
 
         foreach (var (name, targets) in options.Certificates)
