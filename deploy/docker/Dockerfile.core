@@ -3,7 +3,7 @@
 # Build from the repository root:  docker build -f deploy/docker/Dockerfile.core .
 # Signed agent updates can be bundled with:  --build-context agent-updates=<folder>
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01 AS build
 ARG TARGETARCH
 ARG VERSION=0.0.0-dev
 WORKDIR /src
@@ -16,7 +16,7 @@ RUN dotnet publish src/EasyCert.Core -c Release -a "$TARGETARCH" --no-self-conta
 FROM scratch AS agent-updates
 
 # .NET and ASP.NET Core runtimes for the target platform, from Microsoft's image.
-FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled@sha256:c0ae9f8e4c8d69cee1d66dbed6b0fcc9fbbe460ac20315ea4abd1fc11fc8adf6 AS dotnet
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled@sha256:a6fc620aae47a926d932f1e076c5f0e97028e39ae3619ddffb8bdc7570b163d4 AS dotnet
 
 # Minimal Ubuntu 26.04 root filesystem cut with Canonical's chisel: the same slices as Microsoft's
 # "chiseled" image (no shell, no package manager), but taken from the Ubuntu archive when the image
