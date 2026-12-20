@@ -26,6 +26,27 @@ public class AgentTests
         => Assert.True(NameMatcher.AllCovered(["anything.test"], []));
 
     [Fact]
+    public void Allowed_names_refuse_a_certificate_without_names()
+    {
+        Assert.False(NameMatcher.AllCovered([], ["*.example.test"]));
+        Assert.False(NameMatcher.AllCovered(["a.example.test", "10.0.0.1"], ["*.example.test"]));
+        Assert.True(NameMatcher.AllCovered(["a.example.test", "10.0.0.1"], ["*.example.test", "10.0.0.1"]));
+    }
+
+    [Fact]
+    public void Verify_refuses_a_certificate_with_only_a_subject_when_names_are_restricted()
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        var req = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=a.example.test", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(30));
+        using var bundle = CertificateBundle.FromPem(cert.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem());
+        var grant = new CertificateGrant(Guid.NewGuid(), Guid.NewGuid(), "c", bundle.ThumbprintSha1, ["a.example.test"], cert.NotAfter, null);
+        var ex = Assert.Throws<InvalidOperationException>(() => AgentWorker.Verify(bundle, grant, new TargetOptions { AllowedNames = ["*.example.test"] }));
+        Assert.Contains("AllowedNames", ex.Message, StringComparison.Ordinal);
+        AgentWorker.Verify(bundle, grant, new TargetOptions());
+    }
+
+    [Fact]
     public void Path_guard_blocks_paths_outside_allowed_folders()
     {
         var root = Directory.CreateTempSubdirectory("easycert-guard").FullName;
@@ -62,6 +83,81 @@ public class AgentTests
         finally
         {
             Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void Path_guard_refuses_folders_any_user_can_write_to()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Unix permissions only.");
+        }
+        else
+        {
+            PathGuardRefusesWorldWritableFolders();
+        }
+    }
+
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static void PathGuardRefusesWorldWritableFolders()
+    {
+        var root = Directory.CreateTempSubdirectory("easycert-guard").FullName;
+        try
+        {
+            var allowed = Directory.CreateDirectory(Path.Combine(root, "allowed")).FullName;
+            var shared = Directory.CreateDirectory(Path.Combine(allowed, "shared")).FullName;
+            File.SetUnixFileMode(shared, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+            var guard = new PathGuard([allowed]);
+            Assert.Equal(Path.Combine(allowed, "key.pem"), guard.Check(Path.Combine(allowed, "key.pem")));
+            var ex = Assert.Throws<UnauthorizedAccessException>(() => guard.Check(Path.Combine(shared, "key.pem")));
+            Assert.Contains("any user", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public void Secret_files_on_Windows_do_not_inherit_access_for_all_users()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            SecretFilesDropBroadAccess();
+        }
+        else
+        {
+            Assert.Skip("Windows ACLs only.");
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void SecretFilesDropBroadAccess()
+    {
+        var root = Directory.CreateTempSubdirectory("easycert-acl");
+        try
+        {
+            var security = root.GetAccessControl();
+            security.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(
+                new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null),
+                System.Security.AccessControl.FileSystemRights.Read,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                System.Security.AccessControl.PropagationFlags.None,
+                System.Security.AccessControl.AccessControlType.Allow));
+            root.SetAccessControl(security);
+
+            var secret = Path.Combine(root.FullName, "privkey.pem");
+            FileWriter.Write(secret, "secret", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var rules = new FileInfo(secret).GetAccessControl().GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier));
+            var broad = FileWriter.BroadGroups.ToHashSet();
+            Assert.DoesNotContain(rules.Cast<System.Security.AccessControl.FileSystemAccessRule>(), r => broad.Contains((System.Security.Principal.SecurityIdentifier)r.IdentityReference));
+            Assert.Equal("secret", File.ReadAllText(secret));
+        }
+        finally
+        {
+            root.Delete(true);
         }
     }
 

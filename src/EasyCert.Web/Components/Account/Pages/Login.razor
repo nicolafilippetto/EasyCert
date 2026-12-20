@@ -16,11 +16,8 @@
 <ErrorAlert Message="@error" />
 
 <EditForm Model="Input" method="post" OnSubmit="SignIn" FormName="login">
-    <div class="field">
-        <label for="username">Username</label>
-        <InputText @bind-Value="Input.UserName" id="username" autocomplete="username webauthn" placeholder="Optional with discoverable passkeys" />
-    </div>
-    <PasskeySubmit OperationKind="PasskeyOperation.Request" Name="Input.Passkey" UserNameField="Input.UserName" class="btn primary block">
+    @* No user name: passkeys are discoverable, and asking for one would tell anybody which names exist. *@
+    <PasskeySubmit OperationKind="PasskeyOperation.Request" Name="Input.Passkey" class="btn primary block">
         🔑 Sign in with a passkey
     </PasskeySubmit>
 </EditForm>
@@ -73,7 +70,6 @@
 
     private sealed class InputModel
     {
-        public string? UserName { get; set; }
         public PasskeyInputModel? Passkey { get; set; }
     }
 }

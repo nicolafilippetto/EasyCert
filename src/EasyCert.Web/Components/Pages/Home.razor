@@ -84,6 +84,8 @@
                 </table>
             }
         </div>
+        @if (IsAdmin)
+        {
         <div class="card">
             <h3>Recent activity</h3>
             @if (d.RecentEvents.Count == 0)
@@ -106,6 +108,7 @@
                 <p class="small"><a href="audit">Full activity log →</a></p>
             }
         </div>
+        }
     </div>
 }
 else if (Error is null)

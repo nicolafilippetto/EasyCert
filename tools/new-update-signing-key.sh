@@ -4,8 +4,8 @@
 #   tools/new-update-signing-key.sh <output-folder>
 #
 # Then:
-#   1. store <output-folder>/update-signing-key.pem as the repository secret AGENT_UPDATE_SIGNING_KEY
-#      (Settings > Secrets and variables > Actions), and delete the file;
+#   1. store <output-folder>/update-signing-key.pem as the secret AGENT_UPDATE_SIGNING_KEY of the "release"
+#      environment (Settings > Environments > release, with a required reviewer), and delete the file;
 #   2. append <output-folder>/update-signing-key.pub.pem to src/EasyCert.Agent/update-signing-keys.pem
 #      and commit it. Agents built from then on accept updates signed with this key.
 # To rotate, add the new public key next to the old one, release, then remove the old one later.

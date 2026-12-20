@@ -184,6 +184,41 @@ public sealed class EntraTests : IDisposable
     }
 
     [Fact]
+    public async Task The_first_certificate_uploaded_by_hand_is_found_by_thumbprint_and_removed_after_renewal()
+    {
+        var store = NewStore();
+        var first = store.Create(_clock.GetUtcNow());
+        store.SaveState(new EntraCredentialState { Current = first });
+        var manualKeyId = Guid.NewGuid();
+        var fake = new FakeEntra { OwnKeys = { [Convert.ToBase64String(Convert.FromHexString(first))] = manualKeyId } };
+        var connection = new EntraConnection(store, fake, _clock);
+
+        _clock.Now = _clock.Now.Add(EntraCredentialStore.Lifetime - TimeSpan.FromDays(30));
+        var done = await connection.RenewIfNeededAsync(Options, TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("cannot be removed", done, StringComparison.Ordinal);
+        Assert.Equal(manualKeyId, store.LoadState().PreviousKeyId);
+
+        using (await connection.ConnectAsync(Options, TestContext.Current.CancellationToken))
+        {
+        }
+
+        Assert.Equal(manualKeyId, Assert.Single(fake.RemovedKeys));
+    }
+
+    [Fact]
+    public async Task When_the_first_certificate_cannot_be_found_the_renewal_says_to_remove_it_by_hand()
+    {
+        var store = NewStore();
+        var first = store.Create(_clock.GetUtcNow());
+        store.SaveState(new EntraCredentialState { Current = first });
+        var connection = new EntraConnection(store, new FakeEntra(), _clock);
+
+        _clock.Now = _clock.Now.Add(EntraCredentialStore.Lifetime - TimeSpan.FromDays(30));
+        var done = await connection.RenewIfNeededAsync(Options, TestContext.Current.CancellationToken);
+        Assert.Contains($"previous certificate {first} cannot be removed automatically", done, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Sign_in_certificate_is_renewed_before_it_expires_and_the_old_one_removed()
     {
         var store = NewStore();
@@ -356,6 +391,8 @@ public sealed class EntraTests : IDisposable
         public List<JsonNode> Patches { get; } = [];
         public List<JsonNode> AddedKeys { get; } = [];
         public List<Guid> RemovedKeys { get; } = [];
+        /// <summary>Keys on the agent's own app registration: customKeyIdentifier (base64 thumbprint) to key ID.</summary>
+        public Dictionary<string, Guid> OwnKeys { get; } = [];
         public string? Authorization { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -396,6 +433,17 @@ public sealed class EntraTests : IDisposable
             {
                 RemovedKeys.Add(Guid.Parse(JsonNode.Parse(body)!["keyId"]!.GetValue<string>()));
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            if (request.Method == HttpMethod.Get && url.Contains($"/v1.0/applications/{Object}?$select=keyCredentials", StringComparison.Ordinal))
+            {
+                var keys = new JsonArray();
+                foreach (var (custom, keyId) in OwnKeys)
+                {
+                    keys.Add(new JsonObject { ["customKeyIdentifier"] = custom, ["keyId"] = keyId.ToString(), ["type"] = "AsymmetricX509Cert" });
+                }
+
+                return Json(HttpStatusCode.OK, new JsonObject { ["keyCredentials"] = keys });
             }
 
             if (request.Method == HttpMethod.Patch)

@@ -19,11 +19,27 @@ public sealed class BreakGlass
 
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     private readonly byte[]? _fileHash;
+    /// <summary>Failures from one address before it is refused for <see cref="Window"/>.</summary>
+    public const int FailuresPerAddress = 5;
+
+    /// <summary>
+    /// Failures from all addresses together before every address is refused for <see cref="Window"/>. Much
+    /// higher than the limit per address, so that one client alone cannot lock the emergency account for
+    /// everybody, while a guess from many addresses still stops early (the password has about 145 bits).
+    /// </summary>
+    public const int FailuresInTotal = 50;
+
+    private const int MaxTrackedAddresses = 10_000;
+    private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
+
     private readonly Lock _lock = new();
     private readonly Queue<DateTimeOffset> _failures = new();
+    private readonly Dictionary<string, Queue<DateTimeOffset>> _failuresByAddress = new(StringComparer.Ordinal);
+    private readonly TimeProvider _time;
 
-    public BreakGlass(IOptions<WebOptions> options, ILogger<BreakGlass> logger)
+    public BreakGlass(IOptions<WebOptions> options, ILogger<BreakGlass> logger, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         UserName = options.Value.BreakGlass.UserName;
         var file = options.Value.BreakGlass.PasswordFile;
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
@@ -47,29 +63,73 @@ public sealed class BreakGlass
     /// <summary>The password comes from a secret file: the portal cannot change it.</summary>
     public bool ManagedByFile => _fileHash is not null;
 
-    /// <summary>True when too many failures happened recently (5 in 15 minutes).</summary>
-    public bool IsThrottled
+    /// <summary>
+    /// True when this address failed <see cref="FailuresPerAddress"/> times, or all addresses together
+    /// <see cref="FailuresInTotal"/> times, in the last 15 minutes.
+    /// </summary>
+    public bool IsThrottled(string? address)
     {
-        get
+        lock (_lock)
         {
-            lock (_lock)
+            Prune(_time.GetUtcNow());
+            return _failures.Count >= FailuresInTotal
+                || (_failuresByAddress.TryGetValue(Key(address), out var mine) && mine.Count >= FailuresPerAddress);
+        }
+    }
+
+    private static string Key(string? address) => string.IsNullOrEmpty(address) ? "unknown" : address;
+
+    private void Prune(DateTimeOffset now)
+    {
+        while (_failures.Count > 0 && now - _failures.Peek() > Window)
+        {
+            _failures.Dequeue();
+        }
+
+        foreach (var (address, queue) in _failuresByAddress.ToList())
+        {
+            while (queue.Count > 0 && now - queue.Peek() > Window)
             {
-                while (_failures.Count > 0 && DateTimeOffset.UtcNow - _failures.Peek() > TimeSpan.FromMinutes(15))
+                queue.Dequeue();
+            }
+
+            if (queue.Count == 0)
+            {
+                _failuresByAddress.Remove(address);
+            }
+        }
+    }
+
+    private void RecordFailure(string? address)
+    {
+        lock (_lock)
+        {
+            var now = _time.GetUtcNow();
+            Prune(now);
+            _failures.Enqueue(now);
+            var key = Key(address);
+            if (!_failuresByAddress.TryGetValue(key, out var queue))
+            {
+                // Bounded memory: past this many addresses, new ones count only towards the total.
+                if (_failuresByAddress.Count >= MaxTrackedAddresses)
                 {
-                    _failures.Dequeue();
+                    return;
                 }
 
-                return _failures.Count >= 5;
+                queue = new Queue<DateTimeOffset>();
+                _failuresByAddress[key] = queue;
             }
+
+            queue.Enqueue(now);
         }
     }
 
     public async Task<bool> IsEnabledAsync(UserManager<PortalUser> users)
         => ManagedByFile || (await users.FindByNameAsync(UserName))?.PasswordHash is not null;
 
-    public async Task<bool> VerifyAsync(UserManager<PortalUser> users, string userName, string password)
+    public async Task<bool> VerifyAsync(UserManager<PortalUser> users, string userName, string password, string? address)
     {
-        if (IsThrottled)
+        if (IsThrottled(address))
         {
             return false;
         }
@@ -90,10 +150,7 @@ public sealed class BreakGlass
         var ok = nameOk && passwordOk;
         if (!ok)
         {
-            lock (_lock)
-            {
-                _failures.Enqueue(DateTimeOffset.UtcNow);
-            }
+            RecordFailure(address);
         }
 
         return ok;

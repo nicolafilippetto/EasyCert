@@ -4,20 +4,24 @@ namespace EasyCert.Web.Components.Account;
 
 internal sealed class IdentityRedirectManager(NavigationManager navigationManager)
 {
-    public const string StatusMessageKey = "Identity.StatusMessage";
-
     public void RedirectTo(string? uri)
     {
-        uri ??= "";
-
-        // Prevent open redirects.
-        if (!Uri.IsWellFormedUriString(uri, UriKind.Relative) || uri.StartsWith("//", StringComparison.Ordinal) || uri.StartsWith("/\\", StringComparison.Ordinal))
+        // Only paths inside the portal: anything else (another site, "//host", "/\\host", a scheme, control
+        // characters) goes to the dashboard instead.
+        if (!IsLocal(uri))
         {
-            uri = navigationManager.ToBaseRelativePath(uri);
+            uri = "";
         }
 
-        navigationManager.NavigateTo(uri);
+        navigationManager.NavigateTo(uri ?? "");
     }
 
-    public void RedirectToCurrentPage() => RedirectTo(navigationManager.ToAbsoluteUri(navigationManager.Uri).GetLeftPart(UriPartial.Path));
+    internal static bool IsLocal(string? uri)
+        => !string.IsNullOrEmpty(uri)
+            && Uri.IsWellFormedUriString(uri, UriKind.Relative)
+            && !uri.StartsWith("//", StringComparison.Ordinal)
+            && !uri.StartsWith("/\\", StringComparison.Ordinal)
+            && !uri.Contains('\\', StringComparison.Ordinal)
+            && !uri.Contains(':', StringComparison.Ordinal)
+            && !uri.Any(char.IsControl);
 }

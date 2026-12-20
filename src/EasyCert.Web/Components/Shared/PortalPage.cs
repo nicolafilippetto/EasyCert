@@ -7,13 +7,17 @@ namespace EasyCert.Web.Components.Shared;
 
 /// <summary>
 /// Base class for portal pages: loads data from the core, shows errors, and gates every change on the
-/// Admin role. The check runs on the server inside the circuit, so it cannot be bypassed from the browser.
+/// Admin role. The check runs on the server inside the circuit, so it cannot be bypassed from the browser,
+/// and it is repeated against the database before each change, so a page opened before the user was removed
+/// or demoted cannot change anything.
 /// </summary>
 public abstract class PortalPage : ComponentBase
 {
     [CascadingParameter] protected Task<AuthenticationState>? AuthState { get; set; }
 
     [Inject] protected CoreApiClient Core { get; set; } = default!;
+
+    [Inject] private AdminCheck AdminCheck { get; set; } = default!;
 
     protected bool IsAdmin { get; private set; }
 
@@ -64,6 +68,13 @@ public abstract class PortalPage : ComponentBase
         if (!IsAdmin)
         {
             Error = "Only administrators can make changes.";
+            return false;
+        }
+
+        if (AuthState is null || !await AdminCheck.IsAdminNowAsync((await AuthState).User))
+        {
+            IsAdmin = false;
+            Error = "Your session is no longer valid or you are no longer an administrator: sign in again.";
             return false;
         }
 

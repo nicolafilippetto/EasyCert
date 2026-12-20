@@ -11,8 +11,8 @@
         <AuthorizeView Policy="Admin">
             <NavLink class="nav-link" href="users"><span class="nav-icon">👥</span> Users</NavLink>
             <NavLink class="nav-link" href="settings"><span class="nav-icon">✉</span> E-mail alerts</NavLink>
+            <NavLink class="nav-link" href="audit"><span class="nav-icon">📜</span> Activity log</NavLink>
         </AuthorizeView>
-        <NavLink class="nav-link" href="audit"><span class="nav-icon">📜</span> Activity log</NavLink>
         <div class="sidebar-footer">
             <AuthorizeView>
                 <div>@context.User.Identity?.Name</div>

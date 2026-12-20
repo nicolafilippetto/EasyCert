@@ -120,6 +120,10 @@ public sealed class Agent
     public string Version { get; set; } = "";
     public Contracts.AgentState State { get; set; }
     public string ClientCertThumbprint { get; set; } = "";
+
+    /// <summary>The certificate before the last renewal, accepted until the agent uses the new one.</summary>
+    public string? PreviousClientCertThumbprint { get; set; }
+
     public DateTimeOffset ClientCertNotAfter { get; set; }
     public DateTimeOffset EnrolledAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ApprovedAt { get; set; }

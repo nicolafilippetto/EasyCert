@@ -37,7 +37,7 @@ public sealed class AcmeClient
     public AcmeClient(HttpClient http, Uri directoryUrl, AccountKey accountKey, Uri? accountUrl = null, ILogger? logger = null)
     {
         _http = http;
-        _directoryUrl = directoryUrl;
+        _directoryUrl = RequireHttps(directoryUrl);
         AccountKey = accountKey;
         AccountUrl = accountUrl;
         _logger = logger ?? NullLogger.Instance;
@@ -60,7 +60,7 @@ public sealed class AcmeClient
             return _directory;
         }
 
-        using var dirRequest = new HttpRequestMessage(HttpMethod.Get, _directoryUrl);
+        using var dirRequest = new HttpRequestMessage(HttpMethod.Get, RequireHttps(_directoryUrl));
         dirRequest.Headers.UserAgent.ParseAdd(UserAgent);
         using var response = await _http.SendAsync(dirRequest, ct);
         await EnsureSuccessAsync(response, "fetching the ACME directory", ct);
@@ -238,8 +238,18 @@ public sealed class AcmeClient
         };
     }
 
+    /// <summary>
+    /// Every URL the client calls, including those the CA returns (account, orders, challenges, certificate),
+    /// must be absolute https: a CA answer cannot point the client at a plain-http or internal service.
+    /// </summary>
+    private static Uri RequireHttps(Uri url)
+        => url.IsAbsoluteUri && url.Scheme == Uri.UriSchemeHttps
+            ? url
+            : throw new AcmeException($"The CA gave an URL that is not https: {url}");
+
     private async Task<HttpResponseMessage> PostAsync(Uri url, string? payloadJson, bool useJwk, CancellationToken ct, string? accept = null)
     {
+        RequireHttps(url);
         for (var attempt = 0; ; attempt++)
         {
             var nonce = await GetNonceAsync(ct);
@@ -319,7 +329,7 @@ public sealed class AcmeClient
         }
 
         var dir = await GetDirectoryAsync(ct);
-        using var request = new HttpRequestMessage(HttpMethod.Head, dir.NewNonce);
+        using var request = new HttpRequestMessage(HttpMethod.Head, RequireHttps(dir.NewNonce));
         request.Headers.UserAgent.ParseAdd(UserAgent);
         using var response = await _http.SendAsync(request, ct);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.NoContent))

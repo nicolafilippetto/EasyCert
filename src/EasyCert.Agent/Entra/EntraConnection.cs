@@ -115,16 +115,22 @@ public sealed class EntraConnection(EntraCredentialStore store, HttpMessageHandl
             state = store.LoadState();
             created = store.Create(now);
             using var next = store.Load(created) ?? throw new EntraException("The new sign-in certificate could not be read back.");
+            // The first certificate is uploaded by hand, so its key ID is not known: look it up.
+            var previousKeyId = state.CurrentKeyId ?? (state.Current is { Length: > 0 } c ? await client.FindOwnKeyIdAsync(c, ct) : null);
             var keyId = await client.AddOwnKeyAsync(next, ct);
 
-            state.Previous = state.Current;
-            state.PreviousKeyId = state.CurrentKeyId;
+            var previous = state.Current;
+            state.Previous = previous;
+            state.PreviousKeyId = previousKeyId;
             state.Current = created;
             state.CurrentKeyId = keyId;
             state.LastRenewalError = null;
             store.SaveState(state);
             store.WritePublicCertificate(next);
-            return $"New sign-in certificate {created} added to the app registration (valid until {next.NotAfter:yyyy-MM-dd}).";
+            var done = $"New sign-in certificate {created} added to the app registration (valid until {next.NotAfter:yyyy-MM-dd}).";
+            return previousKeyId is null && previous is not null
+                ? done + $" The previous certificate {previous} cannot be removed automatically: once the new one works, delete it from Certificates & secrets of the agent's app registration."
+                : done;
         }
         catch (Exception ex) when (ex is EntraException or HttpRequestException or IOException or System.Security.Cryptography.CryptographicException
             || (ex is TaskCanceledException && !ct.IsCancellationRequested))

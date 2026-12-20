@@ -98,7 +98,8 @@ identity).
 
    The command is single use and expires with the code. `--pinnedpubkey` makes curl accept only your
    EasyCert server (its key is pinned in the command), so `-k` does not weaken it.
-2. Run it on the server. The script downloads the agent from EasyCert, checks its SHA-256, and runs
+2. Run it on the server. The script downloads the agent from EasyCert, checks its SHA-256 (to check it also
+   against the GitHub release, see [security](security.md#the-agent-cannot-be-ordered-to-run-anything)), and runs
    `easycert-agent install`, which verifies the EasyCert CA fingerprint, associates the server and installs:
    program `/opt/easycert-agent/easycert-agent` (also as `easycert-agent` in `/usr/local/bin`), configuration
    `/etc/easycert-agent/agentsettings.json` (mode 600), identity `/var/lib/easycert-agent` (mode 700), unit

@@ -207,6 +207,41 @@ public sealed class EntraClient : IDisposable
         return Guid.TryParse(result?["keyId"]?.GetValue<string>(), out var keyId) ? keyId : null;
     }
 
+    /// <summary>
+    /// The key ID of a certificate on the agent's own app registration, matched by thumbprint; null when it is
+    /// not there or the agent may not read its own app registration.
+    /// </summary>
+    public async Task<Guid?> FindOwnKeyIdAsync(string thumbprint, CancellationToken ct)
+    {
+        JsonNode? node;
+        try
+        {
+            node = await GraphAsync(HttpMethod.Get, $"v1.0/applications/{_options.ObjectId}?$select=keyCredentials", null, ct, notFoundIsNull: true);
+        }
+        catch (EntraException)
+        {
+            return null;
+        }
+
+        foreach (var key in node?["keyCredentials"]?.AsArray() ?? [])
+        {
+            if (key?["customKeyIdentifier"]?.GetValue<string>() is { Length: > 0 } custom
+                && string.Equals(HexFromBase64(custom), thumbprint, StringComparison.OrdinalIgnoreCase)
+                && Guid.TryParse(key["keyId"]?.GetValue<string>(), out var keyId))
+            {
+                return keyId;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? HexFromBase64(string value)
+    {
+        var buffer = new byte[value.Length];
+        return Convert.TryFromBase64String(value, buffer, out var length) ? Convert.ToHexString(buffer, 0, length) : null;
+    }
+
     /// <summary>Removes a certificate from the agent's own app registration.</summary>
     public async Task RemoveOwnKeyAsync(Guid keyId, CancellationToken ct)
     {

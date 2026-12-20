@@ -16,14 +16,26 @@ public sealed class ApiToken
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-            File.WriteAllText(path, token);
+            // Created owner-only from the start: core and portal run as the same user (1654), so nobody else
+            // needs to read it.
+            var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows())
             {
-                // Readable by the web container user, writable only by the owner.
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            using (var stream = new FileStream(path, create))
+            {
+                stream.Write(Encoding.UTF8.GetBytes(token));
             }
 
             logger.LogInformation("Created admin API token file {Path}", path);
+        }
+
+        else if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) & (UnixFileMode.GroupWrite | UnixFileMode.OtherRead | UnixFileMode.OtherWrite)) != 0)
+        {
+            // Files created by earlier versions were readable by everyone in the volume.
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
 
         var value = File.ReadAllText(path).Trim();

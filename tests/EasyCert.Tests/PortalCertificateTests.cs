@@ -18,7 +18,8 @@ public sealed class PortalCertificateTests : IDisposable
 
     private PortalCertificate Portal(string? coreName = null) => new(
         Options.Create(new WebOptions { DataDirectory = _dir, PublicHostname = Host, Tls = new PortalTlsOptions { CoreCertificateName = coreName } }),
-        NullLogger<PortalCertificate>.Instance);
+        NullLogger<PortalCertificate>.Instance,
+        Microsoft.AspNetCore.DataProtection.DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(_dir, "keys"))));
 
     private static CertificateMaterial Material(string dnsName, TimeSpan? lifetime = null, Guid? id = null)
     {
@@ -33,10 +34,34 @@ public sealed class PortalCertificateTests : IDisposable
         var portal = Portal();
         Assert.Equal(PortalTlsSource.SelfSigned, portal.Status.Source);
         Assert.True(portal.Current.MatchesHostname(Host));
-        Assert.True(File.Exists(Path.Combine(_dir, "portal-selfsigned.key")));
+        // The private key is kept encrypted, never as a plain PEM file.
+        Assert.True(File.Exists(Path.Combine(_dir, "portal-selfsigned.key.protected")));
+        Assert.False(File.Exists(Path.Combine(_dir, "portal-selfsigned.key")));
+        Assert.DoesNotContain("PRIVATE KEY", File.ReadAllText(Path.Combine(_dir, "portal-selfsigned.key.protected")), StringComparison.Ordinal);
 
         // The same self-signed certificate after a restart, so browsers that accepted it keep accepting it.
         Assert.Equal(portal.Current.Thumbprint, Portal().Current.Thumbprint);
+    }
+
+    [Fact]
+    public void A_plain_key_from_an_earlier_version_is_encrypted_and_kept()
+    {
+        var first = Portal().Current.Thumbprint;
+        File.Delete(Path.Combine(_dir, "portal-selfsigned.key.protected"));
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+        var req = new CertificateRequest($"CN={Host}", key, HashAlgorithmName.SHA384);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName(Host);
+        req.CertificateExtensions.Add(san.Build());
+        using var old = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1));
+        File.WriteAllText(Path.Combine(_dir, "portal-selfsigned.crt"), old.ExportCertificatePem());
+        File.WriteAllText(Path.Combine(_dir, "portal-selfsigned.key"), key.ExportPkcs8PrivateKeyPem());
+
+        Assert.Equal(old.Thumbprint, Portal().Current.Thumbprint);
+        Assert.NotEqual(first, old.Thumbprint);
+        Assert.False(File.Exists(Path.Combine(_dir, "portal-selfsigned.key")));
+        Assert.True(File.Exists(Path.Combine(_dir, "portal-selfsigned.key.protected")));
+        Assert.Equal(old.Thumbprint, Portal().Current.Thumbprint);
     }
 
     [Fact]
