@@ -28,17 +28,39 @@ administrators of that server can change (on Linux the agent refuses a configura
 The server only sends grants of the form *(certificate name, version)*; the agent installs a certificate only
 where its own configuration says, and nowhere if the name is not configured. Commands run without a shell,
 with fixed arguments and only two placeholders computed locally (thumbprint and directory). Every destination
-writes only inside its own folder (and the folder of its password file), never through symbolic links, and
-inside `AllowedPaths` when that is set. The name the server reports for the configured destinations is
-informational only.
+writes only inside its own folder (and the folder of its password file), never through symbolic links, never
+into a folder any user can write to (Linux), and inside `AllowedPaths` when that is set. Files holding a private
+key or a password are `0600` on Linux; on Windows they keep the folder's permissions except those for all users
+(Everyone, Users, Authenticated Users and similar), which are removed before anything is written. The name the
+server reports for the configured destinations is informational only.
 
 What a compromised server *could* do: deliver a valid certificate for other names under a configured
 certificate name, stop renewals, or offer an update, which agents refuse unless it is signed by the release
-key that never leaves the release pipeline. Use `AllowedNames` on sensitive destinations.
+key that never leaves the release pipeline. It could also deliver a certificate at a time of its choosing, which
+runs the commands configured before and after that destination: they are still the local commands, with the
+local arguments. Use `AllowedNames` on sensitive destinations: a certificate must then carry only allowed names,
+and one without any name (a subject only) is refused.
 
 The agent's installation needs no trust in the network either: the association code carries the CA
 fingerprint, the one-line Linux command pins the server's public key, and the script checks the SHA-256 of the
 package it downloads.
+
+The first installation does trust the EasyCert server itself: the one-line Linux command runs, as root, a
+script the server generates, and the checksum it checks comes from the same server. A compromised server could
+therefore give a *new* installation a different program (installed agents only accept updates signed with the
+release key). To check a new installation against a source other than your server, take the agent's checksum
+from `SHA256SUMS` of the [GitHub release](https://github.com/nicolafilippetto/EasyCert/releases) of the same
+version and pass it to the script, which then refuses any other file:
+
+```sh
+curl ... | sudo env EASYCERT_AGENT_SHA256=<sha256 of easycert-agent-linux-x64> sh
+```
+
+For a downloaded agent (Windows or Linux), compare its SHA-256 with `SHA256SUMS`, or check its build provenance
+with `gh attestation verify easycert-agent-win-x64.exe --repo nicolafilippetto/EasyCert`.
+
+The installation folders are owned by root (Linux) or by Administrators (Windows) and only they can change them;
+the state folder with the agent's keys is readable by them only.
 
 ## Agent identity
 
@@ -49,6 +71,9 @@ package it downloads.
   only). The host name is not checked, so the agent can be pointed at an IP address.
 - Each agent has its own ECDSA P-384 key generated locally (DPAPI-protected on Windows, `0600` on Linux) and a
   short-lived client certificate (90 days by default) renewed automatically over the authenticated channel.
+  Until the agent first uses the new certificate the core accepts the previous one too, so an answer lost in
+  the network cannot lock the agent out.
+- An association code is spent atomically: two agents racing with the same code cannot both be associated.
 - Disabling or deleting an agent in the portal cuts it off at its next request.
 
 ## Entra ID access stays on the agent (beta)
@@ -60,7 +85,9 @@ whose public part only is uploaded to Entra. The recommended permission is `Appl
 limited to the application proxy apps the agent's app owns. The server only ever sends the certificate, as
 for any other destination; the PFX uploaded to Entra exists in memory only, with a one-time random password,
 and only goes to apps whose external URL the certificate covers. The sign-in certificate is renewed by the
-agent itself (`addKey` with a proof of possession) 60 days before its five years run out.
+agent itself (`addKey` with a proof of possession) 60 days before its five years run out; the previous one is
+removed once the new one works. The first certificate is uploaded by hand: if the agent cannot find it among
+its app registration's certificates, the renewal message says to delete it from **Certificates & secrets**.
 
 ## Portal
 
@@ -74,10 +101,17 @@ agent itself (`addKey` with a proof of possession) 60 days before its five years
   Once an administrator has a passkey the setup is closed for good.
 - **Break-glass account**: a random password (25 characters, about 145 bits) generated by the portal at setup
   or on request from **Users**, shown once; only its PBKDF2 hash is stored, and replacing it ends the account's
-  sessions. Alternatively a Docker secret file (minimum 20 characters) takes precedence. Global throttling
-  (5 failures per 15 minutes), 60-minute session without sliding renewal. Every use and every new password is
-  recorded and **mailed immediately**; if the core cannot record a sign-in, it is refused.
-- **Roles**: Administrator (all changes) and Viewer (read-only). Checks run on the server.
+  sessions. Alternatively a Docker secret file (minimum 20 characters) takes precedence. Throttling: 5 failures
+  per 15 minutes lock out that address, and 50 failures per 15 minutes from all addresses lock out everyone, so
+  that nobody can lock the administrators out from a single address. 60-minute session without sliding renewal.
+  Every use and every new password is recorded and **mailed immediately**; if the core cannot record a sign-in,
+  it is refused. A sign-in still works if the mail cannot be sent: the break-glass account is for emergencies,
+  which can include a broken mail server, and the sign-in is in the activity log anyway.
+- **Roles**: Administrator (all changes) and Viewer (read-only). Checks run on the server, and every change
+  checks again that the user still exists and is still an administrator. Open sessions are checked every
+  minute: removing a user or a passkey ends their sessions within a minute.
+- **Sign-in** asks only for a passkey, with no user name, so the page does not tell who has an account.
+  After sign-in the portal goes back only to its own pages.
 - **IP filter**: by default only loopback and private ranges; configure `AllowedNetworks`.
 - **Rate limit**: at most 20 sign-in and setup form submissions a minute from one address, on top of the
   break-glass and setup-code throttling. Five failed break-glass sign-ins within 15 minutes are mailed to the
@@ -89,7 +123,10 @@ agent itself (`addKey` with a proof of possession) 60 days before its five years
   markup, and the database is reached only through EF Core with parameterised queries.
 - **Validation on the server**: every form and API request is validated by the core or the portal on the
   server; nothing relies on checks in the browser.
-- **Audit**: every change, issuance, installation and sign-in event is in the activity log.
+- **Audit**: every change, issuance, installation and sign-in event is in the activity log, which only
+  administrators can see. Failed break-glass sign-ins are recorded as `anonymous`, with the name tried in the
+  details; past 200 in an hour they are no longer recorded (the alert still counts them), so the log cannot be
+  filled from outside.
 - **Uploaded certificates and exports**: uploaded files are checked on the server (at most 256 KB each;
   the key must match the certificate; expired certificates and RSA keys under 2048 bits are refused) and the
   private key is stored encrypted like any other. Exporting a certificate with its key (PFX with a password
@@ -108,9 +145,10 @@ allowed to reach the portal. It does not sign in and changes nothing.
 | Agent CA key | core volume, encrypted with Data Protection |
 | Data Protection key rings (core and web) | their volumes, each key encrypted with the master key (AES-256-GCM, key derived with HKDF-SHA256) |
 | Master key | Docker secret (`deploy/secrets/master_key`, ignored by git), never in the volumes or the backups |
-| Admin API token | `shared` volume, mode `0600`, generated at first start |
+| Admin API token | `shared` volume, mode `0600` (also corrected on an existing file), generated at first start |
+| Portal TLS key (certificate chosen with **Use for this portal**, or the self-signed one) | web volume, encrypted with Data Protection, `0600` |
 | Break-glass password | PBKDF2 hash in the portal database (or a Docker secret file, if you choose) |
-| Agent update signing key | GitHub Actions secret `AGENT_UPDATE_SIGNING_KEY` only |
+| Agent update signing key | GitHub Actions secret `AGENT_UPDATE_SIGNING_KEY` of the `release` environment, used only by the signing job |
 | Agent sign-in key for Entra ID (beta) | On the agent's server only: non-exportable machine key (Windows) or `0600` file (Linux) |
 
 The repository contains no secrets; gitleaks scans its whole history in CI. A copy of the volumes alone, such
@@ -138,7 +176,13 @@ no master key is configured or if any key in their key ring is stored unencrypte
   `dotnet list package --vulnerable`, Trivy (dependencies, Dockerfiles, secrets, images), gitleaks,
   CodeQL and dependency review (public repository).
 - Releases: images with SBOM and provenance; signed with cosign; agent binaries with build provenance; agent
-  updates signed with a dedicated key verified by the agents themselves.
+  updates signed with a dedicated key verified by the agents themselves. The key is used by a job of its own
+  in the protected `release` environment (required reviewer), which runs no build, test or package code.
+- ACME: the core talks to CAs over HTTPS only and does not follow redirects, so a CA account URL cannot be used
+  to reach other addresses.
+- The update keys the agents trust are built into the agent. If the signing key were stolen, a new agent version
+  with another key would have to be installed and the old key removed from it; agents cannot be told remotely
+  to stop trusting a key, because a compromised server could then do the same.
 
 ## Reporting a vulnerability
 

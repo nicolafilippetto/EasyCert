@@ -15,6 +15,7 @@ public static partial class AgentEndpoints
 {
     public const string EnrollRateLimitPolicy = "enroll";
     private const string AgentKey = "easycert.agent";
+    private const string PresentedThumbprintKey = "easycert.agent.thumbprint";
 
     [GeneratedRegex("^[A-Za-z0-9._-]{1,128}$")]
     private static partial Regex SafeFileName();
@@ -43,13 +44,24 @@ public static partial class AgentEndpoints
 
             var db = http.RequestServices.GetRequiredService<CoreDbContext>();
             var agent = await db.Agents.FirstOrDefaultAsync(a => a.Id == agentId, http.RequestAborted);
-            if (agent is null || !string.Equals(agent.ClientCertThumbprint, cert!.Thumbprint, StringComparison.OrdinalIgnoreCase))
+            var presented = cert!.Thumbprint;
+            var isCurrent = agent is not null && string.Equals(agent.ClientCertThumbprint, presented, StringComparison.OrdinalIgnoreCase);
+            var isPrevious = agent?.PreviousClientCertThumbprint is { } previous && string.Equals(previous, presented, StringComparison.OrdinalIgnoreCase);
+            if (agent is null || !(isCurrent || isPrevious))
             {
                 // Unknown agent, deleted agent, or an older (replaced) identity certificate.
                 return Results.Unauthorized();
             }
 
+            if (isCurrent && agent.PreviousClientCertThumbprint is not null)
+            {
+                // The agent uses its renewed certificate: the one before it stops working now.
+                agent.PreviousClientCertThumbprint = null;
+                await db.SaveChangesAsync(http.RequestAborted);
+            }
+
             http.Items[AgentKey] = agent;
+            http.Items[PresentedThumbprintKey] = presented;
             return await next(ctx);
         });
 
@@ -96,10 +108,18 @@ public static partial class AgentEndpoints
 
         using (cert)
         {
+            // Spend the token atomically: of two simultaneous requests with the same code only one gets through.
+            var spent = await db.EnrollmentTokens
+                .Where(t => t.Id == token.Id && t.UsedAt == null)
+                .ExecuteUpdateAsync(u => u.SetProperty(t => t.UsedAt, now).SetProperty(t => t.UsedByAgentId, agent.Id), ct);
+            if (spent != 1)
+            {
+                logger.LogWarning("Rejected enrollment from {Ip}: the token was used at the same time by another request", http.Connection.RemoteIpAddress);
+                return Results.Json(new ApiError("The enrollment token is invalid, expired or already used."), statusCode: StatusCodes.Status403Forbidden);
+            }
+
             agent.ClientCertThumbprint = cert.Thumbprint;
             agent.ClientCertNotAfter = cert.NotAfter.ToUniversalTime();
-            token.UsedAt = now;
-            token.UsedByAgentId = agent.Id;
             db.Agents.Add(agent);
             audit.Record("agent:" + agent.Hostname, "agent.enrolled", agent.Hostname, $"from {agent.LastSeenIp}, token \"{token.Description}\"; waiting for approval");
             await db.SaveChangesAsync(ct);
@@ -197,7 +217,8 @@ public static partial class AgentEndpoints
 
         var d = await db.Deployments.Include(x => x.Certificate).ThenInclude(c => c!.CurrentVersion)
             .AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.AgentId == agent.Id, ct);
-        if (d?.Certificate?.CurrentVersion is not { } v)
+        // A disabled certificate is not delivered, as in the heartbeat's list of grants.
+        if (d?.Certificate is not { Enabled: true } || d.Certificate.CurrentVersion is not { } v)
         {
             return Results.NotFound();
         }
@@ -251,6 +272,10 @@ public static partial class AgentEndpoints
         try
         {
             using var cert = ca.SignAgentCsr(req.CsrPem ?? "", agent.Id);
+            // Until the agent shows the new certificate, the one it used for this request keeps working:
+            // if the answer is lost on the way, the agent is not locked out.
+            var presented = (string)http.Items[PresentedThumbprintKey]!;
+            agent.PreviousClientCertThumbprint = presented;
             agent.ClientCertThumbprint = cert.Thumbprint;
             agent.ClientCertNotAfter = cert.NotAfter.ToUniversalTime();
             audit.Record("agent:" + agent.Name, "agent.identity-renewed", agent.Name, $"valid until {agent.ClientCertNotAfter:u}");

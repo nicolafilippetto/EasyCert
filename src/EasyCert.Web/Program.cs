@@ -83,6 +83,10 @@ builder.Services.Configure<IdentityPasskeyOptions>(o =>
     };
 });
 
+builder.Services.AddSingleton<AdminCheck>();
+// Cookies are checked against the user's security stamp every minute (default 30): a removed user, or a
+// replaced break-glass password, ends existing sessions almost at once.
+builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
 builder.Services.AddSingleton<BreakGlass>();
 builder.Services.AddSingleton<FirstRunSetup>();
 builder.Services.AddScoped<Invitations>();

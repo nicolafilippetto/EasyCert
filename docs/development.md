@@ -123,7 +123,8 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 1. runs the tests, publishes the agent for `win-x64`, `win-arm64` (with the Windows windows), `linux-x64`,
    `linux-arm64`;
 2. puts the packages in the core image (portal downloads, one-line Linux installation) and signs the agent
-   update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`);
+   update manifest with `AGENT_UPDATE_SIGNING_KEY` (`tools/make-agent-update.sh`), in a job of its own that runs
+   in the `release` environment and waits for its reviewer's approval;
 3. builds the images for amd64 and arm64 with SBOM and provenance, pushes them to
    `ghcr.io/nicolafilippetto/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
    signs them;
@@ -131,9 +132,12 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 
 ### One-time repository setup
 
-1. **Update signing key**: `tools/new-update-signing-key.sh /some/private/folder`, store the private key as the
-   Actions secret `AGENT_UPDATE_SIGNING_KEY`, append the public key to `src/EasyCert.Agent/update-signing-keys.pem`,
-   commit, and delete the private key file. Without it, releases work but agents do not self-update.
+1. **Update signing key**: `tools/new-update-signing-key.sh /some/private/folder`; in **Settings → Environments**
+   create the environment `release`, add yourself as **Required reviewer**, allow only tags `v*` under
+   **Deployment branches and tags**, and store the private key there as the environment secret
+   `AGENT_UPDATE_SIGNING_KEY` (not as a repository secret, which every job could read). Append the public key to
+   `src/EasyCert.Agent/update-signing-keys.pem`, commit, and delete the private key file. Without it, releases
+   work but agents do not self-update.
 2. **Image signing** while the repository is private (keyless signing would publish the repository identity in
    the public Sigstore log): `cosign generate-key-pair` and store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
    secrets; publish `cosign.pub` with the release notes. Public repositories sign keyless automatically.

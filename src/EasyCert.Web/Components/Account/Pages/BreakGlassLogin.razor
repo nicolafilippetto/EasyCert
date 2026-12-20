@@ -50,13 +50,13 @@ else
     private async Task SignIn()
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
-        if (BreakGlassAccount.IsThrottled)
+        if (BreakGlassAccount.IsThrottled(ip))
         {
             error = "Too many failed attempts. Try again later.";
             return;
         }
 
-        if (!await BreakGlassAccount.VerifyAsync(UserManager, Input.UserName ?? "", Input.Password ?? ""))
+        if (!await BreakGlassAccount.VerifyAsync(UserManager, Input.UserName ?? "", Input.Password ?? "", ip))
         {
             Logger.LogWarning("Failed break-glass sign-in from {Ip}", ip);
             error = "Invalid credentials.";
@@ -97,11 +97,19 @@ else
         RedirectManager.RedirectTo("");
     }
 
+    internal static string Tried(string? userName)
+    {
+        var clean = new string((userName ?? "").Where(ch => !char.IsControl(ch)).Take(64).ToArray());
+        return clean.Length == 0 ? "(empty)" : clean;
+    }
+
     private async Task TryReport(string kind, string? ip)
     {
         try
         {
-            await Core.SecurityEventAsync(new SecurityEventRequest(kind, Input.UserName ?? "", ip, null));
+            // Nobody is signed in yet: the name typed on the form is not who acted, so it goes in the
+            // details (shortened, without control characters) and the actor is "anonymous".
+            await Core.SecurityEventAsync(new SecurityEventRequest(kind, "anonymous", ip, $"user name tried: {Tried(Input.UserName)}"));
         }
         catch (Exception ex) when (ex is CoreApiException or HttpRequestException)
         {

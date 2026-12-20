@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using EasyCert.Contracts;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 
 namespace EasyCert.Web.Services;
@@ -29,11 +30,13 @@ public sealed record PortalTlsStatus(PortalTlsSource Source, Guid? CertificateId
 /// The portal's TLS certificate: PEM files mounted into the container, a certificate managed by EasyCert
 /// (chosen in the portal, refreshed hourly), or the portal's own self-signed certificate. A managed
 /// certificate is used only after it has passed a real TLS handshake; when it cannot be used the portal
-/// stays on (or returns to) the self-signed certificate, so it is never left without HTTPS.
+/// stays on (or returns to) the self-signed certificate, so it is never left without HTTPS. Private keys kept in
+/// the data volume are encrypted with Data Protection, whose key ring is protected by the master key.
 /// </summary>
-public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<PortalCertificate> logger)
+public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<PortalCertificate> logger, IDataProtectionProvider protection)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly IDataProtector _keys = protection.CreateProtector("EasyCert.Web.PortalTlsKey");
     private readonly Lock _gate = new();
     private X509Certificate2? _current;
     private PortalTlsSource _source;
@@ -137,7 +140,8 @@ public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<Port
             }
 
             Delete(ManagedCache + ".crt");
-            Delete(ManagedCache + ".key");
+            Delete(ManagedCache + ProtectedKeySuffix);
+            Delete(ManagedCache + PlainKeySuffix);
             Replace(LoadSelfSigned(), PortalTlsSource.SelfSigned);
             _lastError = reason;
         }
@@ -280,11 +284,11 @@ public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<Port
             return FromPem(File.ReadAllText(tls.CertificatePemFile!), File.ReadAllText(tls.KeyPemFile!));
         }
 
-        if (File.Exists(ManagedCache + ".crt") && File.Exists(ManagedCache + ".key"))
+        if (File.Exists(ManagedCache + ".crt") && ReadKey(ManagedCache) is { } managedKey)
         {
             try
             {
-                var cert = FromPem(File.ReadAllText(ManagedCache + ".crt"), File.ReadAllText(ManagedCache + ".key"));
+                var cert = FromPem(File.ReadAllText(ManagedCache + ".crt"), managedKey);
                 if (IsUsable(cert))
                 {
                     // Before version 0.3 the self-signed certificate was kept in this file too.
@@ -304,11 +308,11 @@ public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<Port
 
     private X509Certificate2 LoadSelfSigned()
     {
-        if (File.Exists(SelfSignedFile + ".crt") && File.Exists(SelfSignedFile + ".key"))
+        if (File.Exists(SelfSignedFile + ".crt") && ReadKey(SelfSignedFile) is { } selfSignedKey)
         {
             try
             {
-                var cert = FromPem(File.ReadAllText(SelfSignedFile + ".crt"), File.ReadAllText(SelfSignedFile + ".key"));
+                var cert = FromPem(File.ReadAllText(SelfSignedFile + ".crt"), selfSignedKey);
                 if (cert.NotAfter.ToUniversalTime() > DateTime.UtcNow.AddDays(7))
                 {
                     return cert;
@@ -337,15 +341,56 @@ public sealed class PortalCertificate(IOptions<WebOptions> options, ILogger<Port
 
     private void SaveCache(string certPem, string keyPem) => WriteKeyPair(ManagedCache, certPem, keyPem);
 
+    private const string ProtectedKeySuffix = ".key.protected";
+
+    /// <summary>Plain PEM key written by versions before 0.4.2: read once, then replaced by the encrypted file.</summary>
+    private const string PlainKeySuffix = ".key";
+
     private void WriteKeyPair(string basePath, string certPem, string keyPem)
     {
         Directory.CreateDirectory(DataDirectory);
         File.WriteAllText(basePath + ".crt", certPem);
-        File.WriteAllText(basePath + ".key", keyPem);
+        var temp = basePath + ProtectedKeySuffix + ".tmp";
+        Delete(temp);
+        var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(basePath + ".key", UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
+
+        using (var writer = new StreamWriter(new FileStream(temp, create)))
+        {
+            writer.Write(_keys.Protect(keyPem));
+        }
+
+        File.Move(temp, basePath + ProtectedKeySuffix, overwrite: true);
+        Delete(basePath + PlainKeySuffix);
+    }
+
+    /// <summary>The private key PEM kept for this certificate, or null; an old plain key is encrypted on the way.</summary>
+    private string? ReadKey(string basePath)
+    {
+        try
+        {
+            if (File.Exists(basePath + ProtectedKeySuffix))
+            {
+                return _keys.Unprotect(File.ReadAllText(basePath + ProtectedKeySuffix));
+            }
+
+            if (File.Exists(basePath + PlainKeySuffix) && File.Exists(basePath + ".crt"))
+            {
+                var plain = File.ReadAllText(basePath + PlainKeySuffix);
+                WriteKeyPair(basePath, File.ReadAllText(basePath + ".crt"), plain);
+                logger.LogInformation("The portal's TLS key in {File} is now encrypted.", basePath + ProtectedKeySuffix);
+                return plain;
+            }
+        }
+        catch (CryptographicException ex)
+        {
+            logger.LogWarning("The portal's TLS key in {File} cannot be read ({Error}).", basePath, ex.Message);
+        }
+
+        return null;
     }
 
     private static void Delete(string path)

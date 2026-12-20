@@ -1,6 +1,6 @@
 module easycert/e2e/dnsproxy
 
-go 1.26.0
+go 1.27.5
 
 require github.com/miekg/dns v1.1.74
 

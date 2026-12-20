@@ -57,15 +57,16 @@ internal static class AccountEndpoints
         });
 
         account.MapPost("/PasskeyRequestOptions", [RequireAntiforgeryToken] async (
-            HttpContext context, [FromServices] UserManager<PortalUser> users, [FromServices] SignInManager<PortalUser> signIn, [FromQuery] string? username) =>
+            HttpContext context, [FromServices] SignInManager<PortalUser> signIn) =>
         {
             if (CheckAntiforgery(context) is { } bad)
             {
                 return bad;
             }
 
-            var user = string.IsNullOrEmpty(username) ? null : await users.FindByNameAsync(username);
-            return TypedResults.Content(await signIn.MakePasskeyRequestOptionsAsync(user is { IsBreakGlass: false } ? user : null), "application/json");
+            // Always the same answer, whatever the caller types: discoverable passkeys need no user name, and
+            // options built for a given user (its credential IDs) would reveal whether that user exists.
+            return TypedResults.Content(await signIn.MakePasskeyRequestOptionsAsync(null), "application/json");
         });
 
         account.MapPost("/Logout", async ([FromServices] SignInManager<PortalUser> signIn) =>

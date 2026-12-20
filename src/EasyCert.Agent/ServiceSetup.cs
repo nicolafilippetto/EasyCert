@@ -54,7 +54,7 @@ public static class ServiceSetup
             var serverUrl = ServerConnection.NormalizeServerUrl(request.Server)
                 ?? throw new SetupException("The EasyCert address is not valid. Use the name or IP address of the EasyCert server, e.g. easycert.example.internal.");
 
-            PrepareStateDirectory(paths.StateDirectory);
+            PrepareStateDirectory(paths.StateDirectory, real);
             log($"Contacting EasyCert at {serverUrl} ...");
             var options = new AgentOptions { ServerUrl = serverUrl, CaFingerprint = fingerprint, StateDirectory = paths.StateDirectory };
             try
@@ -81,6 +81,13 @@ public static class ServiceSetup
         if (real)
         {
             StopService(log);
+            if (!OperatingSystem.IsWindows())
+            {
+                // The service runs as root from these folders: they must not be writable by anybody else,
+                // even if they existed before with other permissions.
+                InstallPermissions.Secure(paths.InstallDirectory, ReadableByAll, resetContents: false);
+                InstallPermissions.Secure(Path.GetDirectoryName(paths.ConfigFile)!, ReadableByAll, resetContents: false);
+            }
         }
 
         CopyExecutable(paths, log);
@@ -111,20 +118,20 @@ public static class ServiceSetup
         _ => $"Could not reach EasyCert at {serverUrl}: {ex.Message} Check the address, and that this server can reach port {new Uri(serverUrl).Port} of EasyCert.",
     };
 
-    private static void PrepareStateDirectory(string directory)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(directory);
+    private const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    private const UnixFileMode ReadableByAll = OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
 
-            // ProgramData lets ordinary users create files: keep the identity to SYSTEM and administrators.
-            Exec(Path.Combine(Environment.SystemDirectory, "icacls.exe"), [directory, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"], check: true);
-        }
-        else
+    private static void PrepareStateDirectory(string directory, bool real)
+    {
+        // ProgramData lets ordinary users create folders: a folder made in advance by someone else (EasyCert, or
+        // EasyCert\Agent) gets Administrators as owner and only SYSTEM and Administrators, before the identity is
+        // written into it. On Linux: root, 0700.
+        if (real && OperatingSystem.IsWindows() && Path.GetDirectoryName(directory) is { } parent)
         {
-            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            InstallPermissions.Secure(parent, ReadableByAll, resetContents: false);
         }
+
+        InstallPermissions.Secure(directory, OwnerOnly, resetContents: true);
     }
 
     private static void CopyExecutable(AgentPaths paths, Action<string> log)

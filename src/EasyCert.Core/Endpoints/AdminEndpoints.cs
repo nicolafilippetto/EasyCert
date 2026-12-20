@@ -21,6 +21,9 @@ public static class AdminEndpoints
 {
     public const string ActorHeader = "X-EasyCert-Actor";
 
+    /// <summary>Failed break-glass sign-ins kept in the activity log per hour; more are counted but not stored.</summary>
+    public const int MaxFailedSignInEventsPerHour = 200;
+
     public static readonly IReadOnlyList<CaPreset> CaPresets =
     [
         new("Let's Encrypt", "https://acme-v02.api.letsencrypt.org/directory", false, "Free, 90-day certificates."),
@@ -99,8 +102,21 @@ public static class AdminEndpoints
                 return Bad("Invalid event kind.");
             }
 
-            audit.Record(req.Actor, "security." + req.Kind, req.RemoteIp ?? "", req.Details);
-            await db.SaveChangesAsync(ct);
+            // Failed break-glass sign-ins come from people who are not signed in: past 200 in an hour the
+            // activity log stops taking them (the alert below still counts them), so it cannot grow without bound.
+            var flooded = false;
+            if (req.Kind == "break-glass-failed")
+            {
+                var recent = await db.AuditEvents.Where(e => e.Action == "security.break-glass-failed")
+                    .OrderByDescending(e => e.Id).Skip(MaxFailedSignInEventsPerHour - 1).Select(e => e.At).FirstOrDefaultAsync(ct);
+                flooded = recent != default && recent >= DateTimeOffset.UtcNow.AddHours(-1);
+            }
+
+            if (!flooded)
+            {
+                audit.Record(req.Actor, "security." + req.Kind, req.RemoteIp ?? "", req.Details);
+                await db.SaveChangesAsync(ct);
+            }
             var mail = req.Kind switch
             {
                 "break-glass-login" => ("Break-glass account used",

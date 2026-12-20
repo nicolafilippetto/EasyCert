@@ -20,6 +20,10 @@ case "$(uname -m)" in
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
 [ -n "$SHA" ] || fail "this EasyCert server has no agent package for $RID (it is included in the release images)"
+# EASYCERT_AGENT_SHA256 (optional): the checksum published with the GitHub release (SHA256SUMS), so the
+# agent is checked against a source other than this server.
+EXPECTED=$(printf '%s' "${EASYCERT_AGENT_SHA256:-}" | tr 'A-F' 'a-f')
+[ -z "$EXPECTED" ] || [ "$EXPECTED" = "$SHA" ] || fail "the agent on this server is not the one with the checksum in EASYCERT_AGENT_SHA256"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT

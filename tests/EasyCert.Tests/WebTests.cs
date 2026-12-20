@@ -78,7 +78,7 @@ public sealed class WebTests : IDisposable
         Assert.False(await BreakGlassWith(null).IsEnabledAsync(users));
         Assert.False(BreakGlassWith("short-password").ManagedByFile);
         Assert.False(await BreakGlassWith("short-password").IsEnabledAsync(users));
-        Assert.False(await BreakGlassWith("short-password").VerifyAsync(users, "breakglass", "short-password"));
+        Assert.False(await BreakGlassWith("short-password").VerifyAsync(users, "breakglass", "short-password", "10.0.0.1"));
     }
 
     [Fact]
@@ -89,16 +89,40 @@ public sealed class WebTests : IDisposable
         var bg = BreakGlassWith(password);
         Assert.True(bg.ManagedByFile);
         Assert.True(await bg.IsEnabledAsync(portal.Users));
-        Assert.True(await bg.VerifyAsync(portal.Users, "BreakGlass", password));
-        Assert.False(await bg.VerifyAsync(portal.Users, "someone-else", password));
+        Assert.True(await bg.VerifyAsync(portal.Users, "BreakGlass", password, "10.0.0.1"));
+        Assert.False(await bg.VerifyAsync(portal.Users, "someone-else", password, "10.0.0.1"));
         for (var i = 0; i < 4; i++)
         {
-            Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", "wrong"));
+            Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", "wrong", "10.0.0.1"));
         }
 
-        Assert.True(bg.IsThrottled);
-        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", password));
+        Assert.True(bg.IsThrottled("10.0.0.1"));
+        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", password, "10.0.0.1"));
+
+        // Another address is not locked out by the first one's failures.
+        Assert.False(bg.IsThrottled("10.0.0.2"));
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", password, "10.0.0.2"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => bg.ResetPasswordAsync(portal.Users));
+    }
+
+    [Fact]
+    public async Task Break_glass_failures_from_many_addresses_lock_everyone_for_a_while()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        const string password = "a-long-enough-emergency-password";
+        var clock = new FakeClock();
+        var file = Path.Combine(_dir, "bg");
+        File.WriteAllText(file, password + "\n");
+        var bg = new BreakGlass(Options.Create(new WebOptions { BreakGlass = { PasswordFile = file, UserName = "breakglass" } }), NullLogger<BreakGlass>.Instance, clock);
+        for (var i = 0; i < BreakGlass.FailuresInTotal; i++)
+        {
+            Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", "wrong", $"10.0.{i / 4}.{i % 4}"));
+        }
+
+        Assert.True(bg.IsThrottled("10.9.9.9"));
+        clock.Now += TimeSpan.FromMinutes(16);
+        Assert.False(bg.IsThrottled("10.9.9.9"));
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", password, "10.9.9.9"));
     }
 
     [Fact]
@@ -114,14 +138,14 @@ public sealed class WebTests : IDisposable
         Assert.True(await bg.IsEnabledAsync(portal.Users));
         var stored = (await portal.Users.FindByNameAsync("breakglass"))!;
         Assert.DoesNotContain(first, stored.PasswordHash!, StringComparison.Ordinal);
-        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", first));
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", first, "10.0.0.1"));
 
         var stamp = stored.SecurityStamp;
         var second = await bg.ResetPasswordAsync(portal.Users);
         Assert.NotEqual(first, second);
         Assert.NotEqual(stamp, (await portal.Users.FindByNameAsync("breakglass"))!.SecurityStamp);
-        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", first));
-        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", second));
+        Assert.False(await bg.VerifyAsync(portal.Users, "breakglass", first, "10.0.0.1"));
+        Assert.True(await bg.VerifyAsync(portal.Users, "breakglass", second, "10.0.0.1"));
     }
 
     [Fact]
@@ -130,6 +154,29 @@ public sealed class WebTests : IDisposable
         Assert.Matches("^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$", FirstRunSetup.NewCode());
         Assert.NotEqual(FirstRunSetup.NewCode(), FirstRunSetup.NewCode());
         Assert.NotEqual(BreakGlass.Generate(), BreakGlass.Generate());
+    }
+
+    [Theory]
+    [InlineData("certificates/123", true)]
+    [InlineData("/certificates?x=1", true)]
+    [InlineData("", false)]
+    [InlineData("https://evil.example", false)]
+    [InlineData("//evil.example", false)]
+    [InlineData("/\\evil.example", false)]
+    [InlineData("\\\\evil.example", false)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("/%0d%0aLocation:x", false)]
+    public void Sign_in_redirects_only_to_portal_paths(string uri, bool local)
+    {
+        Assert.Equal(local, EasyCert.Web.Components.Account.IdentityRedirectManager.IsLocal(uri));
+    }
+
+    [Fact]
+    public void A_failed_break_glass_sign_in_logs_the_name_tried_shortened_and_without_control_characters()
+    {
+        Assert.Equal("(empty)", EasyCert.Web.Components.Account.Pages.BreakGlassLogin.Tried(null));
+        Assert.Equal("adminfake", EasyCert.Web.Components.Account.Pages.BreakGlassLogin.Tried("admin\r\nfake"));
+        Assert.Equal(64, EasyCert.Web.Components.Account.Pages.BreakGlassLogin.Tried(new string('a', 500)).Length);
     }
 
     [Theory]

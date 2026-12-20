@@ -453,7 +453,8 @@ public sealed class AgentWorker : BackgroundService
         }
 
         var san = bundle.Leaf.Extensions.OfType<System.Security.Cryptography.X509Certificates.X509SubjectAlternativeNameExtension>().FirstOrDefault();
-        var names = san?.EnumerateDnsNames().ToList() ?? [];
+        // Every identity in the certificate counts: DNS names and IP addresses (an IP must be listed as such).
+        var names = (san?.EnumerateDnsNames() ?? []).Concat(san?.EnumerateIPAddresses().Select(ip => ip.ToString()) ?? []).ToList();
         if (!NameMatcher.AllCovered(names, target.AllowedNames))
         {
             throw new InvalidOperationException($"The certificate names ({string.Join(", ", names)}) are not allowed by this target's AllowedNames.");

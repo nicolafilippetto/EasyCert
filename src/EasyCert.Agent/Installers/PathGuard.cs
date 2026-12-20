@@ -59,6 +59,19 @@ public sealed class PathGuard(IEnumerable<string> roots)
             }
         }
 
+        // On Linux a folder anyone can write to would let another user swap in a link between this check and
+        // the write: refuse it.
+        if (!OperatingSystem.IsWindows())
+        {
+            for (var p = Path.GetDirectoryName(full); p is not null && IsAllowed(p); p = Path.GetDirectoryName(p))
+            {
+                if (System.IO.Directory.Exists(p) && (System.IO.File.GetUnixFileMode(p) & UnixFileMode.OtherWrite) != 0)
+                {
+                    throw new UnauthorizedAccessException($"{p} can be written by any user; EasyCert does not write there (chmod o-w).");
+                }
+            }
+        }
+
         return full;
     }
 }
