@@ -16,7 +16,10 @@ RUN git clone --depth 1 --branch "$ACME_DNS_VERSION" https://github.com/joohoi/a
  # (The skipped test expects a mode-0000 file to be unreadable, which is not true for root.)
  && go get -u ./... \
  && go mod tidy \
- && CGO_ENABLED=0 go test -skip '^TestFileCheckPermissionDenied$' ./... \
+ && go mod download
+# Tests and build without network: the amd64 and arm64 builds run here at the same time and the
+# upstream tests listen on fixed local ports (127.0.0.1:15353), so each needs a network of its own.
+RUN --network=none CGO_ENABLED=0 go test -skip '^TestFileCheckPermissionDenied$' ./... \
  && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/acme-dns . \
  && mkdir -p /out/var/lib/acme-dns
 
