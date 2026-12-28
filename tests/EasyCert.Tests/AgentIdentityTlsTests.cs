@@ -66,7 +66,39 @@ public class AgentIdentityTlsTests
         await Assert.ThrowsAnyAsync<Exception>(() => Handshake(ephemeral, protocol));
     }
 
-    private static async Task Handshake(X509Certificate2 client, SslProtocols protocol)
+    [Fact]
+    public async Task An_oversized_CA_answer_is_refused_while_the_server_is_not_authenticated()
+    {
+        using var serverCert = ServerCertificate();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var options = new AgentOptions
+        {
+            ServerUrl = $"https://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}",
+            CaFingerprint = "sha256:" + new string('a', 64),
+        };
+        var fetch = ServerConnection.FetchPinnedCaAsync(options, TestContext.Current.CancellationToken);
+        using var tcp = await listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+        await using var tls = new SslStream(tcp.GetStream());
+        await tls.AuthenticateAsServerAsync(serverCert);
+        _ = await tls.ReadAsync(new byte[4096], TestContext.Current.CancellationToken);
+        try
+        {
+            // No Content-Length: the size shows only while reading.
+            await tls.WriteAsync("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"u8.ToArray(), TestContext.Current.CancellationToken);
+            await tls.WriteAsync(new byte[ServerConnection.MaxCaBytes + 1], TestContext.Current.CancellationToken);
+            await tls.FlushAsync(TestContext.Current.CancellationToken);
+        }
+        catch (IOException)
+        {
+            // The agent may hang up before everything is sent.
+        }
+
+        // Refused on its size, without waiting for the end of the answer.
+        await Assert.ThrowsAsync<HttpRequestException>(() => fetch);
+    }
+
+    private static X509Certificate2 ServerCertificate()
     {
         using var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var serverRequest = new CertificateRequest("CN=localhost", serverKey, HashAlgorithmName.SHA256);
@@ -75,7 +107,12 @@ public class AgentIdentityTlsTests
         serverRequest.CertificateExtensions.Add(san.Build());
         serverRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
         using var serverEphemeral = serverRequest.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
-        using var serverCert = X509CertificateLoader.LoadPkcs12(serverEphemeral.Export(X509ContentType.Pkcs12), null);
+        return X509CertificateLoader.LoadPkcs12(serverEphemeral.Export(X509ContentType.Pkcs12), null);
+    }
+
+    private static async Task Handshake(X509Certificate2 client, SslProtocols protocol)
+    {
+        using var serverCert = ServerCertificate();
 
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

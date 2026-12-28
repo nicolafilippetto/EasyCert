@@ -145,12 +145,14 @@ public sealed record CreateEnrollmentTokenRequest(string Description, int ValidH
 /// <param name="AssociationCode">What the Windows installer (or "easycert-agent install") asks for, with the server address.</param>
 /// <param name="ServerAddress">Address of the agent endpoint, as agents should use it.</param>
 /// <param name="LinuxCommand">One-line Linux installation (valid as long as the token).</param>
+/// <param name="LinuxVerifiedCommand">The same with the script and the agent from the GitHub release; it asks for the code. Null when this build is not a release.</param>
 public sealed record CreatedEnrollmentToken(
     EnrollmentTokenDto Token,
     string AssociationCode,
     string ServerAddress,
     string CaFingerprint,
-    string LinuxCommand);
+    string LinuxCommand,
+    string? LinuxVerifiedCommand = null);
 
 /// <summary>Allows a server to receive a certificate.</summary>
 public sealed record CreateDeploymentRequest(Guid AgentId, Guid CertificateId);

@@ -52,7 +52,8 @@ forces a renewal.
   It generates its key pair locally and sends a CSR with the secret, its host name and OS.
   On Linux the portal also offers a one-line command: `curl` with the core's public key pinned fetches a
   script (generated for that code) that downloads the agent package from the core, checks its SHA-256 and
-  runs `easycert-agent install`.
+  runs `easycert-agent install`. A second command does the same with the script and the agent of the GitHub
+  release instead of the core's.
 - **Approval**: the agent appears as *Pending* and gets nothing until an administrator approves it.
 - **Grants**: the administrator allows certificates to the server (one grant per server and certificate).
 - **Operation**: every minute (configurable) the agent sends a heartbeat over mutual TLS with its client

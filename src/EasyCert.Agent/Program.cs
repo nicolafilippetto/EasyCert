@@ -3,7 +3,8 @@ using EasyCert.Agent.Installers;
 using Microsoft.Extensions.Logging.Abstractions;
 
 // easycert-agent install --server <address> --code <code> [--quiet] [--no-start]
-//                                             associate this server and install the service
+//                                             associate this server and install the service; the code can be
+//                                             in EASYCERT_CODE instead (arguments are visible to all users)
 // easycert-agent setup                        choose where each certificate goes (interactive)
 // easycert-agent status                       what is allowed, configured and installed
 // easycert-agent check-config                 validate the configuration
@@ -47,7 +48,7 @@ switch (command)
     case "install":
         try
         {
-            var paths = await ServiceSetup.InstallAsync(new InstallRequest(Arg("--server"), Arg("--code"), Arg("--prefix"), args.Contains("--no-start")), Log, CancellationToken.None);
+            var paths = await ServiceSetup.InstallAsync(new InstallRequest(Arg("--server"), Arg("--code") ?? Environment.GetEnvironmentVariable("EASYCERT_CODE"), Arg("--prefix"), args.Contains("--no-start")), Log, CancellationToken.None);
             Log("");
             Log($"Done. In the EasyCert portal, approve the server \"{Environment.MachineName}\" and allow it the certificates it needs.");
             Log(OperatingSystem.IsWindows()

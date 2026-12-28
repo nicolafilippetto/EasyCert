@@ -22,7 +22,17 @@ public sealed class EntraCredentialState
     public DateTimeOffset? LastRenewalAttempt { get; set; }
 
     public string? LastRenewalError { get; set; }
+
+    /// <summary>Certificates replaced by a renewal that Entra still has to forget (tried once a day until it does).</summary>
+    public List<EntraKeyToRemove> KeysToRemove { get; set; } = [];
+
+    public DateTimeOffset? LastRemovalAttempt { get; set; }
+
+    public string? LastRemovalError { get; set; }
 }
+
+/// <summary>A certificate to remove from the agent's app registration; its private key is already deleted here.</summary>
+public sealed record EntraKeyToRemove(Guid KeyId, string Thumbprint, DateTimeOffset? Expires);
 
 /// <summary>
 /// The agent's own sign-in certificates for Microsoft Entra ID. The private key is created here and never

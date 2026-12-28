@@ -46,10 +46,10 @@ else if (!SetupState.Needed)
     <p class="muted">An administrator already signs in with a passkey.</p>
     <a class="btn primary block" href="Account/Login">Sign in</a>
 }
-else if (!SetupState.CodeActive)
+else if (!SetupState.CodeActive || SetupState.IsRefused(Ip))
 {
     <h1>Setup code expired</h1>
-    <p>The setup code was used, has expired or was typed wrong too many times.</p>
+    <p>The setup code was used, has expired or was typed wrong too many times from your address.</p>
     <p class="small">Restart the portal and read the new code in its log:</p>
     <pre class="small">docker compose restart web
 docker compose logs web | grep "setup code"</pre>
@@ -87,6 +87,8 @@ else
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
     [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
 
+    private string? Ip => HttpContext.Connection.RemoteIpAddress?.ToString();
+
     protected override void OnInitialized()
     {
         Input ??= new();
@@ -95,7 +97,15 @@ else
 
     private async Task Create()
     {
-        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var ip = Ip;
+
+        // The code first: whoever does not know it learns nothing about the user names.
+        if (!SetupState.IsCorrect(Input.Code, ip))
+        {
+            WrongCode(ip);
+            return;
+        }
+
         var userName = Input.UserName!.Trim();
         var user = await UserManager.FindByNameAsync(userName);
         if (string.Equals(userName, BreakGlassAccount.UserName, StringComparison.OrdinalIgnoreCase)
@@ -106,10 +116,9 @@ else
         }
 
         // The code is spent as soon as it is accepted: a second visitor cannot use it.
-        if (!SetupState.TryConsume(Input.Code))
+        if (!SetupState.TryConsume(Input.Code, ip))
         {
-            Logger.LogWarning("Wrong setup code from {Ip}", ip);
-            error = SetupState.CodeActive ? "Wrong setup code." : "Wrong setup code. The code is now disabled: restart the portal for a new one.";
+            WrongCode(ip);
             return;
         }
 
@@ -141,6 +150,12 @@ else
         {
             Logger.LogWarning("Could not record the first-run setup in the activity log: {Error}", ex.Message);
         }
+    }
+
+    private void WrongCode(string? ip)
+    {
+        Logger.LogWarning("Wrong setup code from {Ip}", ip);
+        error = SetupState.CodeActive && !SetupState.IsRefused(ip) ? "Wrong setup code." : "Wrong setup code. It can no longer be used from here: restart the portal for a new one.";
     }
 
     private sealed record SetupResult(string UserName, string? BreakGlassPassword, string InviteUrl);

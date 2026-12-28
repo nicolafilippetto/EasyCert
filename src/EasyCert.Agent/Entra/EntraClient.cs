@@ -213,17 +213,7 @@ public sealed class EntraClient : IDisposable
     /// </summary>
     public async Task<Guid?> FindOwnKeyIdAsync(string thumbprint, CancellationToken ct)
     {
-        JsonNode? node;
-        try
-        {
-            node = await GraphAsync(HttpMethod.Get, $"v1.0/applications/{_options.ObjectId}?$select=keyCredentials", null, ct, notFoundIsNull: true);
-        }
-        catch (EntraException)
-        {
-            return null;
-        }
-
-        foreach (var key in node?["keyCredentials"]?.AsArray() ?? [])
+        foreach (var key in await OwnKeysAsync(ct) ?? [])
         {
             if (key?["customKeyIdentifier"]?.GetValue<string>() is { Length: > 0 } custom
                 && string.Equals(HexFromBase64(custom), thumbprint, StringComparison.OrdinalIgnoreCase)
@@ -234,6 +224,23 @@ public sealed class EntraClient : IDisposable
         }
 
         return null;
+    }
+
+    /// <summary>Whether the agent's own app registration has this key; null when the agent may not read it.</summary>
+    public async Task<bool?> HasOwnKeyAsync(Guid keyId, CancellationToken ct)
+        => (await OwnKeysAsync(ct))?.Any(k => Guid.TryParse(k?["keyId"]?.GetValue<string>(), out var id) && id == keyId);
+
+    private async Task<JsonArray?> OwnKeysAsync(CancellationToken ct)
+    {
+        try
+        {
+            var node = await GraphAsync(HttpMethod.Get, $"v1.0/applications/{_options.ObjectId}?$select=keyCredentials", null, ct, notFoundIsNull: true);
+            return node?["keyCredentials"] as JsonArray;
+        }
+        catch (EntraException)
+        {
+            return null;
+        }
     }
 
     private static string? HexFromBase64(string value)

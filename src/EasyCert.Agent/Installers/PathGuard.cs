@@ -1,3 +1,5 @@
+using System.Runtime.Versioning;
+
 namespace EasyCert.Agent.Installers;
 
 /// <summary>
@@ -59,19 +61,39 @@ public sealed class PathGuard(IEnumerable<string> roots)
             }
         }
 
-        // On Linux a folder anyone can write to would let another user swap in a link between this check and
-        // the write: refuse it.
-        if (!OperatingSystem.IsWindows())
+        // On Linux a folder anyone can write to, at any level of the path, would let another user swap in a link
+        // or a folder of their own between this check and the write: refuse it.
+        if (!OperatingSystem.IsWindows() && Path.GetDirectoryName(full) is { } folder)
         {
-            for (var p = Path.GetDirectoryName(full); p is not null && IsAllowed(p); p = Path.GetDirectoryName(p))
-            {
-                if (System.IO.Directory.Exists(p) && (System.IO.File.GetUnixFileMode(p) & UnixFileMode.OtherWrite) != 0)
-                {
-                    throw new UnauthorizedAccessException($"{p} can be written by any user; EasyCert does not write there (chmod o-w).");
-                }
-            }
+            RefuseWorldWritable(folder, []);
         }
 
         return full;
+    }
+
+    /// <summary>
+    /// Refuses a folder that any user can write to, or that is below one. The configured folder or one above it
+    /// may be a link (the administrator's choice): then the folders above its target count as well.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void RefuseWorldWritable(string folder, HashSet<string> seen)
+    {
+        for (var p = folder; p is not null && seen.Add(p); p = Path.GetDirectoryName(p))
+        {
+            if (!System.IO.Directory.Exists(p))
+            {
+                continue;
+            }
+
+            if ((System.IO.File.GetUnixFileMode(p) & UnixFileMode.OtherWrite) != 0)
+            {
+                throw new UnauthorizedAccessException($"{p} can be written by any user; EasyCert does not write there or below it (use another folder, or chmod o-w).");
+            }
+
+            if (new DirectoryInfo(p).ResolveLinkTarget(returnFinalTarget: true) is { } target)
+            {
+                RefuseWorldWritable(Path.GetFullPath(target.FullName), seen);
+            }
+        }
     }
 }

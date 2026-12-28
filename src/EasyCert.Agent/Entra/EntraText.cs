@@ -67,6 +67,11 @@ public static class EntraText
             text += $"; last renewal failed: {error}";
         }
 
+        if (state.LastRemovalError is { Length: > 0 } removal)
+        {
+            text += $"; {removal}";
+        }
+
         return text;
     }
 }

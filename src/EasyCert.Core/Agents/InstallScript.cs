@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -6,7 +7,7 @@ using EasyCert.Core.Security;
 
 namespace EasyCert.Core.Agents;
 
-/// <summary>Builds the one-line Linux installation command and the script it downloads.</summary>
+/// <summary>Builds the Linux installation commands and the script the quick one downloads from this server.</summary>
 public static partial class InstallScript
 {
     private static readonly Lazy<string> Template = new(() =>
@@ -25,9 +26,28 @@ public static partial class InstallScript
 
     public static bool IsSafeServerUrl(string url) => SafeServerUrl().IsMatch(url);
 
-    /// <summary>The command shown in the portal. -k is safe: --pinnedpubkey still authenticates the server.</summary>
+    /// <summary>
+    /// The quick command shown in the portal. -k is safe: --pinnedpubkey still authenticates the server. The URL
+    /// holds the single-use code: curl reads it from its standard input (echo is part of the shell), so the other
+    /// users of the machine do not see it in the list of processes.
+    /// </summary>
     public static string Command(string serverUrl, string secret, AgentCa ca)
-        => $"curl -fsSk --pinnedpubkey '{Pin(ca)}' {serverUrl.TrimEnd('/')}{string.Format(System.Globalization.CultureInfo.InvariantCulture, AgentApi.InstallScript, secret)} | sudo sh";
+        => $"echo 'url=\"{serverUrl.TrimEnd('/')}{string.Format(CultureInfo.InvariantCulture, AgentApi.InstallScript, secret)}\"' | curl -fsSk --pinnedpubkey '{Pin(ca)}' -K - | sudo sh";
+
+    /// <summary>The first release that publishes install-agent.sh on GitHub.</summary>
+    private static readonly Version FirstWithReleaseScript = new(0, 4, 4);
+
+    /// <summary>
+    /// The command that takes the script and the agent from the GitHub release instead of from this server, and
+    /// asks for the association code. Null when this build is not a release that has them.
+    /// </summary>
+    public static string? VerifiedCommand(string serverUrl, string? version = null)
+    {
+        version ??= typeof(InstallScript).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        return IsSafeServerUrl(serverUrl.TrimEnd('/')) && Version.TryParse(version?.Split('+')[0], out var v) && v >= FirstWithReleaseScript
+            ? $"curl -fsSL https://github.com/nicolafilippetto/EasyCert/releases/download/v{v}/install-agent.sh | sudo sh -s -- --server {serverUrl.TrimEnd('/')}"
+            : null;
+    }
 
     public static string Build(string serverUrl, string secret, AgentCa ca, IReadOnlyList<AgentPackageDto> packages)
     {

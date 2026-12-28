@@ -198,7 +198,9 @@ jobs:
         with:
           persist-credentials: false
           path: src
-          sparse-checkout: deploy
+          sparse-checkout: |
+            deploy
+            tools
       - name: Deployment files
         # docker-compose.yml, .env.example (pinned to this version), setup.sh and the acme-dns template.
         env:
@@ -211,15 +213,22 @@ jobs:
           grep -qx "EASYCERT_VERSION=${VERSION}" bundle/easycert/.env.example
           chmod 755 bundle/easycert/setup.sh
           tar -czf "release/easycert-deploy-${VERSION}.tar.gz" -C bundle --owner=0 --group=0 easycert
+      - name: Installation script for Linux
+        # Holds the checksums of the agents of this release (see docs/security.md).
+        env:
+          VERSION: ${{ needs.agents.outputs.version }}
+        run: bash src/tools/make-install-script.sh "$VERSION" release release/install-agent.sh
       - name: Checksums
         run: |
           if [ -f agent-updates/manifest.json ]; then cp agent-updates/manifest.json release/agent-update-manifest.json; fi
           (cd release && sha256sum -- * > SHA256SUMS)
-      - name: Provenance of the agent binaries
+      - name: Provenance of the agent binaries and of the installation script
         if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: release/easycert-agent-*
+          subject-path: |
+            release/easycert-agent-*
+            release/install-agent.sh
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

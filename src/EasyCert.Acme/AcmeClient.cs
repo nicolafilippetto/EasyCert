@@ -18,6 +18,13 @@ namespace EasyCert.Acme;
 public sealed class AcmeClient
 {
     private const int MaxBadNonceRetries = 5;
+
+    /// <summary>
+    /// The host of the CA's directory, set on every request: the HTTP handler can then refuse internal
+    /// addresses for the other hosts the CA's answers may name.
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<string> DirectoryHost = new("EasyCert.Acme.DirectoryHost");
+
     private static readonly MediaTypeHeaderValue JoseJson = new("application/jose+json");
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -61,7 +68,7 @@ public sealed class AcmeClient
         }
 
         using var dirRequest = new HttpRequestMessage(HttpMethod.Get, RequireHttps(_directoryUrl));
-        dirRequest.Headers.UserAgent.ParseAdd(UserAgent);
+        Prepare(dirRequest);
         using var response = await _http.SendAsync(dirRequest, ct);
         await EnsureSuccessAsync(response, "fetching the ACME directory", ct);
         _directory = await response.Content.ReadFromJsonAsync<AcmeDirectory>(Json, ct)
@@ -294,7 +301,7 @@ public sealed class AcmeClient
                 Content = new StringContent(body, Encoding.UTF8),
             };
             request.Content.Headers.ContentType = JoseJson;
-            request.Headers.UserAgent.ParseAdd(UserAgent);
+            Prepare(request);
             if (accept is not null)
             {
                 request.Headers.Accept.ParseAdd(accept);
@@ -330,7 +337,7 @@ public sealed class AcmeClient
 
         var dir = await GetDirectoryAsync(ct);
         using var request = new HttpRequestMessage(HttpMethod.Head, RequireHttps(dir.NewNonce));
-        request.Headers.UserAgent.ParseAdd(UserAgent);
+        Prepare(request);
         using var response = await _http.SendAsync(request, ct);
         if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.NoContent))
         {
@@ -340,6 +347,12 @@ public sealed class AcmeClient
         return response.Headers.TryGetValues("Replay-Nonce", out var values)
             ? values.First()
             : throw new AcmeException("The CA did not return a Replay-Nonce header.");
+    }
+
+    private void Prepare(HttpRequestMessage request)
+    {
+        request.Headers.UserAgent.ParseAdd(UserAgent);
+        request.Options.Set(DirectoryHost, _directoryUrl.IdnHost);
     }
 
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)

@@ -732,7 +732,7 @@ public static class AdminEndpoints
             await db.SaveChangesAsync(ct);
             var serverUrl = options.Value.AgentEndpoint.PublicUrl.TrimEnd('/');
             return Results.Ok(new CreatedEnrollmentToken(
-                token.ToDto(), AssociationCode.Create(secret, ca.Fingerprint), serverUrl, ca.Fingerprint, InstallScript.Command(serverUrl, secret, ca)));
+                token.ToDto(), AssociationCode.Create(secret, ca.Fingerprint), serverUrl, ca.Fingerprint, InstallScript.Command(serverUrl, secret, ca), InstallScript.VerifiedCommand(serverUrl)));
         });
 
         api.MapGet("/agent-packages", (AgentPackages packages) => packages.List());

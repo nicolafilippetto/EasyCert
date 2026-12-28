@@ -33,8 +33,8 @@ public sealed class BreakGlass
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
     private readonly Lock _lock = new();
-    private readonly Queue<DateTimeOffset> _failures = new();
-    private readonly Dictionary<string, Queue<DateTimeOffset>> _failuresByAddress = new(StringComparer.Ordinal);
+    private readonly List<DateTimeOffset> _failures = [];
+    private readonly Dictionary<string, List<DateTimeOffset>> _failuresByAddress = new(StringComparer.Ordinal);
     private readonly TimeProvider _time;
 
     public BreakGlass(IOptions<WebOptions> options, ILogger<BreakGlass> logger, TimeProvider? time = null)
@@ -72,55 +72,72 @@ public sealed class BreakGlass
         lock (_lock)
         {
             Prune(_time.GetUtcNow());
-            return _failures.Count >= FailuresInTotal
-                || (_failuresByAddress.TryGetValue(Key(address), out var mine) && mine.Count >= FailuresPerAddress);
+            return IsThrottledLocked(address);
         }
     }
+
+    private bool IsThrottledLocked(string? address)
+        => _failures.Count >= FailuresInTotal
+            || (_failuresByAddress.TryGetValue(Key(address), out var mine) && mine.Count >= FailuresPerAddress);
 
     private static string Key(string? address) => string.IsNullOrEmpty(address) ? "unknown" : address;
 
     private void Prune(DateTimeOffset now)
     {
-        while (_failures.Count > 0 && now - _failures.Peek() > Window)
+        _failures.RemoveAll(at => now - at > Window);
+        foreach (var (address, mine) in _failuresByAddress.ToList())
         {
-            _failures.Dequeue();
-        }
-
-        foreach (var (address, queue) in _failuresByAddress.ToList())
-        {
-            while (queue.Count > 0 && now - queue.Peek() > Window)
-            {
-                queue.Dequeue();
-            }
-
-            if (queue.Count == 0)
+            mine.RemoveAll(at => now - at > Window);
+            if (mine.Count == 0)
             {
                 _failuresByAddress.Remove(address);
             }
         }
     }
 
-    private void RecordFailure(string? address)
+    /// <summary>
+    /// Counts an attempt as failed before its password is checked, or refuses it: attempts sent at the same
+    /// time cannot all get in under the limit. <see cref="Release"/> takes it back when the password is right.
+    /// </summary>
+    private DateTimeOffset? TryReserve(string? address)
     {
         lock (_lock)
         {
             var now = _time.GetUtcNow();
             Prune(now);
-            _failures.Enqueue(now);
+            if (IsThrottledLocked(address))
+            {
+                return null;
+            }
+
+            _failures.Add(now);
             var key = Key(address);
-            if (!_failuresByAddress.TryGetValue(key, out var queue))
+            if (!_failuresByAddress.TryGetValue(key, out var mine))
             {
                 // Bounded memory: past this many addresses, new ones count only towards the total.
                 if (_failuresByAddress.Count >= MaxTrackedAddresses)
                 {
-                    return;
+                    return now;
                 }
 
-                queue = new Queue<DateTimeOffset>();
-                _failuresByAddress[key] = queue;
+                mine = [];
+                _failuresByAddress[key] = mine;
             }
 
-            queue.Enqueue(now);
+            mine.Add(now);
+            return now;
+        }
+    }
+
+    private void Release(string? address, DateTimeOffset reserved)
+    {
+        lock (_lock)
+        {
+            _failures.Remove(reserved);
+            if (_failuresByAddress.TryGetValue(Key(address), out var mine))
+            {
+                mine.Remove(reserved);
+            }
         }
     }
 
@@ -129,7 +146,7 @@ public sealed class BreakGlass
 
     public async Task<bool> VerifyAsync(UserManager<PortalUser> users, string userName, string password, string? address)
     {
-        if (IsThrottled(address))
+        if (TryReserve(address) is not { } reserved)
         {
             return false;
         }
@@ -148,9 +165,9 @@ public sealed class BreakGlass
         }
 
         var ok = nameOk && passwordOk;
-        if (!ok)
+        if (ok)
         {
-            RecordFailure(address);
+            Release(address, reserved);
         }
 
         return ok;

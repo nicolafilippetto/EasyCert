@@ -12,6 +12,9 @@ namespace EasyCert.Agent;
 /// </summary>
 public sealed class ServerConnection : IDisposable
 {
+    /// <summary>Largest CA certificate accepted while the server is not authenticated yet.</summary>
+    internal const int MaxCaBytes = 64 * 1024;
+
     private readonly HttpClient _http;
 
     /// <param name="trustedCa">The pinned agent CA: the only root accepted for the server certificate.</param>
@@ -56,7 +59,7 @@ public sealed class ServerConnection : IDisposable
 #pragma warning restore CA5359
             },
         };
-        using var http = new HttpClient(handler) { BaseAddress = ParseServerUrl(options), Timeout = TimeSpan.FromSeconds(30) };
+        using var http = new HttpClient(handler) { BaseAddress = ParseServerUrl(options), Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = MaxCaBytes };
         var pem = await http.GetStringAsync(AgentApi.CaCertificate.TrimStart('/'), ct);
         var ca = X509Certificate2.CreateFromPem(pem);
         if (Convert.ToHexStringLower(SHA256.HashData(ca.RawData)) != expected)

@@ -132,7 +132,7 @@ You can move an installation between the command line and Portainer at any time:
    docker compose logs web | grep "setup code"
    ```
 
-   It is valid for one hour and five attempts; `docker compose restart web` prints a new one. Asking for it
+   It is valid for one hour and five attempts from each address; `docker compose restart web` prints a new one. Asking for it
    proves you run the server: someone who can only reach the portal over the network cannot do the setup.
 3. Open `https://<EASYCERT_HOSTNAME>/setup` (the certificate is self-signed for now), type the code and your
    user name. EasyCert creates you as Administrator and shows, **once**, the password of the `breakglass`

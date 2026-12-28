@@ -29,10 +29,13 @@ The server only sends grants of the form *(certificate name, version)*; the agen
 where its own configuration says, and nowhere if the name is not configured. Commands run without a shell,
 with fixed arguments and only two placeholders computed locally (thumbprint and directory). Every destination
 writes only inside its own folder (and the folder of its password file), never through symbolic links, never
-into a folder any user can write to (Linux), and inside `AllowedPaths` when that is set. Files holding a private
+into a folder any user can write to or below one, such as `/tmp` (Linux), and inside `AllowedPaths` when that is set. Files holding a private
 key or a password are `0600` on Linux; on Windows they keep the folder's permissions except those for all users
 (Everyone, Users, Authenticated Users and similar), which are removed before anything is written. The name the
-server reports for the configured destinations is informational only.
+server reports for the configured destinations is informational only. The folder itself may be a link: it is the
+administrator's choice. The checks come just before the write, not in the same step: whoever may change the
+destination folder (on Windows, through its permissions) could still redirect a write, so give the agent
+folders that only administrators can change.
 
 What a compromised server *could* do: deliver a valid certificate for other names under a configured
 certificate name, stop renewals, or offer an update, which agents refuse unless it is signed by the release
@@ -45,19 +48,33 @@ The agent's installation needs no trust in the network either: the association c
 fingerprint, the one-line Linux command pins the server's public key, and the script checks the SHA-256 of the
 package it downloads.
 
-The first installation does trust the EasyCert server itself: the one-line Linux command runs, as root, a
-script the server generates, and the checksum it checks comes from the same server. A compromised server could
-therefore give a *new* installation a different program (installed agents only accept updates signed with the
-release key). To check a new installation against a source other than your server, take the agent's checksum
-from `SHA256SUMS` of the [GitHub release](https://github.com/nicolafilippetto/EasyCert/releases) of the same
-version and pass it to the script, which then refuses any other file:
+The first installation does trust the EasyCert server itself: the quick Linux command runs, as root, a script
+the server generates, and the checksum in it comes from the same server. A compromised server could therefore
+give a *new* installation a different program (installed agents only accept updates signed with the release
+key). `EASYCERT_AGENT_SHA256` does not change that: the script that checks it comes from the server too.
+
+To install without trusting the server for what runs as root, use the script of the
+[GitHub release](https://github.com/nicolafilippetto/EasyCert/releases). The portal shows this command too, but
+a compromised server could show another one: check that it is exactly this, with your address, or type it.
 
 ```sh
-curl ... | sudo env EASYCERT_AGENT_SHA256=<sha256 of easycert-agent-linux-x64> sh
+curl -fsSL https://github.com/nicolafilippetto/EasyCert/releases/download/v<version>/install-agent.sh \
+  | sudo sh -s -- --server https://easycert.example.internal:8443
 ```
 
-For a downloaded agent (Windows or Linux), compare its SHA-256 with `SHA256SUMS`, or check its build provenance
-with `gh attestation verify easycert-agent-win-x64.exe --repo nicolafilippetto/EasyCert`.
+The script holds the checksums of the agents of that release, downloads the agent from the release and asks for
+the association code. It needs Internet access.
+
+For an agent downloaded by hand (Windows, or a server without Internet access), compare its SHA-256 with `SHA256SUMS` of the release, or check its build provenance with
+`gh attestation verify easycert-agent-win-x64.exe --repo nicolafilippetto/EasyCert` (this works for
+`install-agent.sh` as well).
+
+The association code must reach whoever installs the agent through a channel you trust, together with the
+address. It protects against an impostor on the network, not against someone who rewrites the instructions: they
+could put another address and another code, or any other command, in their place. A signature in the code would
+not help, because they would replace that too. This is an accepted limit. The code is not left in the list of
+processes: the Linux commands pass it outside the arguments (with `--code` it is visible to the users of the
+machine while the agent installs; `EASYCERT_CODE` avoids that).
 
 The installation folders are owned by root (Linux) or by Administrators (Windows) and only they can change them;
 the state folder with the agent's keys is readable by them only.
@@ -86,7 +103,8 @@ limited to the application proxy apps the agent's app owns. The server only ever
 for any other destination; the PFX uploaded to Entra exists in memory only, with a one-time random password,
 and only goes to apps whose external URL the certificate covers. The sign-in certificate is renewed by the
 agent itself (`addKey` with a proof of possession) 60 days before its five years run out; the previous one is
-removed once the new one works. The first certificate is uploaded by hand: if the agent cannot find it among
+removed once the new one works, within a day; if Entra refuses, the agent logs it, shows it in its status and
+tries again every day. The first certificate is uploaded by hand: if the agent cannot find it among
 its app registration's certificates, the renewal message says to delete it from **Certificates & secrets**.
 
 ## Portal
@@ -97,13 +115,16 @@ its app registration's certificates, the renewal message says to delete it from 
 - **First-run setup**: while no administrator has a passkey, the portal prints a one-time setup code to its log
   (12 random characters, about 60 bits). `/setup` creates the first administrator only with that code, which
   proves access to the server and not just to the network. Only its hash is kept, in memory; it expires after
-  an hour or five wrong attempts and is spent as soon as it is accepted, so two visitors cannot both use it.
+  an hour and is spent as soon as it is accepted, so two visitors cannot both use it. Five wrong codes refuse the
+  address they came from, not the others. The code is checked before the user name, so the page does not tell
+  which names exist to someone who does not have it.
   Once an administrator has a passkey the setup is closed for good.
 - **Break-glass account**: a random password (25 characters, about 145 bits) generated by the portal at setup
   or on request from **Users**, shown once; only its PBKDF2 hash is stored, and replacing it ends the account's
   sessions. Alternatively a Docker secret file (minimum 20 characters) takes precedence. Throttling: 5 failures
   per 15 minutes lock out that address, and 50 failures per 15 minutes from all addresses lock out everyone, so
-  that nobody can lock the administrators out from a single address. 60-minute session without sliding renewal.
+  that nobody can lock the administrators out from a single address. An attempt counts before its password is
+  checked, so attempts sent together do not get past the limit. 60-minute session without sliding renewal.
   Every use and every new password is recorded and **mailed immediately**; if the core cannot record a sign-in,
   it is refused. A sign-in still works if the mail cannot be sent: the break-glass account is for emergencies,
   which can include a broken mail server, and the sign-in is in the activity log anyway.
@@ -178,8 +199,10 @@ no master key is configured or if any key in their key ring is stored unencrypte
 - Releases: images with SBOM and provenance; signed with cosign; agent binaries with build provenance; agent
   updates signed with a dedicated key verified by the agents themselves. The key is used by a job of its own
   in the protected `release` environment (required reviewer), which runs no build, test or package code.
-- ACME: the core talks to CAs over HTTPS only and does not follow redirects, so a CA account URL cannot be used
-  to reach other addresses.
+- ACME: the core talks to CAs over HTTPS only and does not follow redirects. The URLs in a CA's answers may be on other
+  hosts than its directory only if those have public addresses, so a CA cannot make the core call your internal
+  services. An internal CA (step-ca, for example) works as long as its URLs are on the host of its directory, as
+  is usual. Through an outbound proxy, the proxy decides what can be reached.
 - The update keys the agents trust are built into the agent. If the signing key were stolen, a new agent version
   with another key would have to be installed and the old key removed from it; agents cannot be told remotely
   to stop trusting a key, because a compromised server could then do the same.
