@@ -21,7 +21,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TOOLS="${TOOLS:-/opt/tools}"
 PEBBLE_TEST_DIR="${PEBBLE_TEST_DIR:?set PEBBLE_TEST_DIR to the Pebble test folder}"
-WORK="$(mktemp -d -t easycert-e2e-XXXXXX)"
+# Not under /tmp: the agent refuses to write below a folder any user can write to.
+WORK="$(mktemp -d "${E2E_WORK_ROOT:-$HOME}/easycert-e2e-XXXXXX")"
 CONFIG="${CONFIG:-Debug}"
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost${no_proxy:+,$no_proxy}"
 PIDS=()
@@ -154,6 +155,8 @@ fi
 grep -q "not the EasyCert server" "$WORK/bad-install.log"
 # What the portal shows, run without sudo under a prefix (EASYCERT_AGENT_PREFIX) instead of as root.
 [[ "$LINUX_COMMAND" == *" | sudo sh" ]]
+# The single-use code is not an argument of curl, which every user of the machine could see.
+[[ "${LINUX_COMMAND#*| curl}" != *"/install/"* ]]
 eval "${LINUX_COMMAND% | sudo sh}" | EASYCERT_AGENT_PREFIX="$WORK/agent" sh
 # The code is single use.
 if { eval "${LINUX_COMMAND% | sudo sh}" | EASYCERT_AGENT_PREFIX="$WORK/agent2" sh; } >/dev/null 2>&1; then echo "association code reused" >&2; exit 1; fi

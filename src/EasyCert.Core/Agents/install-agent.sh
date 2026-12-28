@@ -20,8 +20,9 @@ case "$(uname -m)" in
   *) fail "unsupported architecture $(uname -m)" ;;
 esac
 [ -n "$SHA" ] || fail "this EasyCert server has no agent package for $RID (it is included in the release images)"
-# EASYCERT_AGENT_SHA256 (optional): the checksum published with the GitHub release (SHA256SUMS), so the
-# agent is checked against a source other than this server.
+# EASYCERT_AGENT_SHA256 (optional): the checksum published with the GitHub release (SHA256SUMS). It finds a
+# wrong or altered package, not a compromised server: this script comes from the server too. For that, use the
+# install-agent.sh of the GitHub release.
 EXPECTED=$(printf '%s' "${EASYCERT_AGENT_SHA256:-}" | tr 'A-F' 'a-f')
 [ -z "$EXPECTED" ] || [ "$EXPECTED" = "$SHA" ] || fail "the agent on this server is not the one with the checksum in EASYCERT_AGENT_SHA256"
 
@@ -31,8 +32,10 @@ echo "Downloading the EasyCert agent ($RID) from $SERVER"
 curl -fsS --proto '=https' -k --pinnedpubkey "$PIN" -o "$TMP/easycert-agent" "$SERVER/api/agent/v1/download/easycert-agent-$RID"
 echo "$SHA  $TMP/easycert-agent" | sha256sum -c --quiet - || fail "the downloaded agent does not match its checksum"
 chmod 755 "$TMP/easycert-agent"
+# The code goes in the environment, not in the arguments, which every user of the machine can see.
+export EASYCERT_CODE="$CODE"
 if [ -n "$PREFIX" ]; then
-  "$TMP/easycert-agent" install --server "$SERVER" --code "$CODE" --prefix "$PREFIX"
+  "$TMP/easycert-agent" install --server "$SERVER" --prefix "$PREFIX"
 else
-  "$TMP/easycert-agent" install --server "$SERVER" --code "$CODE"
+  "$TMP/easycert-agent" install --server "$SERVER"
 fi

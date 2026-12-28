@@ -194,7 +194,7 @@ public sealed class AgentWorker : BackgroundService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Microsoft Entra ID: renewing the sign-in certificate failed; retried tomorrow");
+            _logger.LogWarning(ex, "Microsoft Entra ID: renewing the sign-in certificate or removing the previous one failed; retried tomorrow");
         }
     }
 

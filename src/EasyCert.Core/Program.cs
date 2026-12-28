@@ -122,7 +122,7 @@ return 0;
 static SocketsHttpHandler CreateAcmeHandler(string? extraRootsFile)
 {
     // ACME never needs redirects; not following them keeps every request on the CA's own https URLs.
-    var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false };
+    var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5), AllowAutoRedirect = false, ConnectCallback = AcmeConnection.ConnectAsync };
     if (!string.IsNullOrEmpty(extraRootsFile) && File.Exists(extraRootsFile))
     {
         var roots = new X509Certificate2Collection();

@@ -74,6 +74,13 @@
                         <div class="codebox"><code id="linux-command">@created.LinuxCommand</code><button class="btn small" data-copy="@created.LinuxCommand">Copy</button></div>
                         <div class="small muted">It downloads the agent from this EasyCert (whose key is pinned in the command), verifies it, installs it as a systemd service and associates the server. Needs <code>curl</code>.</div>
                     </li>
+                    @if (created.LinuxVerifiedCommand is not null)
+                    {
+                        <li>Or, without trusting this EasyCert server for the program that runs as root, take the script and the agent from the GitHub release (the server needs Internet access):
+                            <div class="codebox"><code id="linux-verified-command">@created.LinuxVerifiedCommand</code><button class="btn small" data-copy="@created.LinuxVerifiedCommand">Copy</button></div>
+                            <div class="field-inline"><span>Association code, when it asks</span><div class="codebox"><code>@created.AssociationCode</code><button class="btn small" data-copy="@created.AssociationCode">Copy</button></div></div>
+                        </li>
+                    }
                 </ol>
             }
             <p class="small">Then approve the server below and choose which certificates it may receive. Where each certificate goes is chosen on the server:

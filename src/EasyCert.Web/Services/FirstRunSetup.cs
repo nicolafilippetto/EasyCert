@@ -8,19 +8,26 @@ namespace EasyCert.Web.Services;
 /// <summary>
 /// First-run setup. While no administrator has a passkey, the portal writes a one-time setup code to its
 /// log at start-up: whoever opens /setup must type it, which proves access to the server, not just to
-/// the network. The code expires after an hour or a few wrong attempts; restarting the portal makes a
-/// new one. It is never stored: only its hash is kept in memory.
+/// the network. The code expires after an hour; an address that types it wrong a few times is refused until
+/// then, without locking out the others. Restarting the portal makes a new one. It is never stored: only its
+/// hash is kept in memory.
 /// </summary>
 public sealed class FirstRunSetup
 {
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromHours(1);
+
+    /// <summary>Wrong codes from one address before that address is refused.</summary>
     public const int MaxAttempts = 5;
+
+    // Bounded memory. Past this many addresses new ones are not counted: the code has about 60 random bits,
+    // lives an hour and the sign-in pages are rate limited, so guessing it stays out of reach.
+    private const int MaxTrackedAddresses = 10_000;
 
     private const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private readonly Lock _lock = new();
     private byte[]? _codeHash;
     private DateTimeOffset _expiresAt;
-    private int _failures;
+    private readonly Dictionary<string, int> _failures = new(StringComparer.Ordinal);
     private readonly ILogger<FirstRunSetup> _logger;
     private readonly TimeProvider _time;
 
@@ -37,7 +44,7 @@ public sealed class FirstRunSetup
     /// <summary>True while no administrator can sign in with a passkey.</summary>
     public bool Needed { get; private set; }
 
-    /// <summary>A setup code can still be used.</summary>
+    /// <summary>A setup code can still be used (by an address that is not refused).</summary>
     public bool CodeActive
     {
         get
@@ -46,6 +53,15 @@ public sealed class FirstRunSetup
             {
                 return IsActive();
             }
+        }
+    }
+
+    /// <summary>This address typed <see cref="MaxAttempts"/> wrong codes.</summary>
+    public bool IsRefused(string? address)
+    {
+        lock (_lock)
+        {
+            return IsRefusedLocked(address);
         }
     }
 
@@ -73,44 +89,74 @@ public sealed class FirstRunSetup
         {
             _codeHash = Hash(code);
             _expiresAt = _time.GetUtcNow() + CodeLifetime;
-            _failures = 0;
+            _failures.Clear();
         }
 
         var url = string.IsNullOrWhiteSpace(publicBaseUrl) ? "/setup" : publicBaseUrl.TrimEnd('/') + "/setup";
         _logger.LogWarning(
-            "First-run setup: open {Url} and enter the setup code {Code}. It is valid for {Minutes} minutes and {Attempts} attempts; restart the portal for a new one.",
+            "First-run setup: open {Url} and enter the setup code {Code}. It is valid for {Minutes} minutes and {Attempts} attempts from each address; restart the portal for a new one.",
             url, code, (int)CodeLifetime.TotalMinutes, MaxAttempts);
+    }
+
+    /// <summary>
+    /// Checks the code without spending it, so that nothing else about the form (such as a user name that is
+    /// taken) is told to someone who does not know it. Every wrong attempt counts towards the limit.
+    /// </summary>
+    public bool IsCorrect(string? code, string? address)
+    {
+        lock (_lock)
+        {
+            return Matches(code, address);
+        }
     }
 
     /// <summary>
     /// Checks the code and, if right, spends it at once (so two visitors cannot both use it).
     /// Every wrong attempt counts towards the limit.
     /// </summary>
-    public bool TryConsume(string? code)
+    public bool TryConsume(string? code, string? address)
     {
         lock (_lock)
         {
-            if (!IsActive())
+            if (!Matches(code, address))
             {
                 return false;
             }
 
-            var normalized = new string((code ?? "").ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
-            if (CryptographicOperations.FixedTimeEquals(Hash(normalized), _codeHash))
-            {
-                _codeHash = null;
-                return true;
-            }
-
-            _failures++;
-            if (_failures >= MaxAttempts)
-            {
-                _logger.LogWarning("Too many wrong setup codes: the code is disabled. Restart the portal for a new one.");
-            }
-
-            return false;
+            _codeHash = null;
+            return true;
         }
     }
+
+    private bool Matches(string? code, string? address)
+    {
+        if (!IsActive() || IsRefusedLocked(address))
+        {
+            return false;
+        }
+
+        var normalized = new string((code ?? "").ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
+        if (CryptographicOperations.FixedTimeEquals(Hash(normalized), _codeHash))
+        {
+            return true;
+        }
+
+        var key = Key(address);
+        if (_failures.TryGetValue(key, out var count) || _failures.Count < MaxTrackedAddresses)
+        {
+            _failures[key] = ++count;
+            if (count == MaxAttempts)
+            {
+                _logger.LogWarning("Too many wrong setup codes from {Address}: this address is refused until the portal restarts.", key);
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsRefusedLocked(string? address) => _failures.GetValueOrDefault(Key(address)) >= MaxAttempts;
+
+    private static string Key(string? address) => string.IsNullOrEmpty(address) ? "unknown" : address;
 
     /// <summary>The code has been used: it cannot be used again, even if the setup is not finished.</summary>
     public void Consume()
@@ -132,7 +178,7 @@ public sealed class FirstRunSetup
         }
     }
 
-    private bool IsActive() => Needed && _codeHash is not null && _time.GetUtcNow() < _expiresAt && _failures < MaxAttempts;
+    private bool IsActive() => Needed && _codeHash is not null && _time.GetUtcNow() < _expiresAt;
 
     internal static string NewCode()
     {

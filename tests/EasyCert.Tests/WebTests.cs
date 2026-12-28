@@ -106,6 +106,50 @@ public sealed class WebTests : IDisposable
     }
 
     [Fact]
+    public async Task Break_glass_attempts_count_while_their_password_is_still_being_checked()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var bg = BreakGlassWith(null);
+        await portal.AddUserAsync("breakglass", breakGlass: true);
+        var password = await bg.ResetPasswordAsync(portal.Users);
+        var users = portal.Users;
+        var hasher = new ObservingHasher(users.PasswordHasher, () => bg.IsThrottled("10.0.0.1"));
+        users.PasswordHasher = hasher;
+
+        // The fifth attempt already closes the door before its password is checked: a sixth one sent at the
+        // same time is refused.
+        for (var i = 0; i < BreakGlass.FailuresPerAddress; i++)
+        {
+            Assert.False(await bg.VerifyAsync(users, "breakglass", "wrong", "10.0.0.1"));
+        }
+
+        Assert.Equal([false, false, false, false, true], hasher.Seen);
+
+        // Right passwords do not use up attempts.
+        for (var i = 0; i < BreakGlass.FailuresPerAddress + 1; i++)
+        {
+            Assert.True(await bg.VerifyAsync(users, "breakglass", password, "10.0.0.2"));
+        }
+    }
+
+    private sealed class ObservingHasher(IPasswordHasher<PortalUser> inner, Func<bool> observe) : IPasswordHasher<PortalUser>
+    {
+        public List<bool> Seen { get; } = [];
+
+        public string HashPassword(PortalUser user, string password) => inner.HashPassword(user, password);
+
+        public PasswordVerificationResult VerifyHashedPassword(PortalUser user, string hashedPassword, string providedPassword)
+        {
+            if (providedPassword == "wrong")
+            {
+                Seen.Add(observe());
+            }
+
+            return inner.VerifyHashedPassword(user, hashedPassword, providedPassword);
+        }
+    }
+
+    [Fact]
     public async Task Break_glass_failures_from_many_addresses_lock_everyone_for_a_while()
     {
         using var portal = await TestPortal.CreateAsync();
@@ -207,23 +251,47 @@ public sealed class WebTests : IDisposable
         var (setup, code) = await StartSetupAsync(portal);
         Assert.True(setup.Needed);
         Assert.True(setup.CodeActive);
-        Assert.True(setup.TryConsume(" " + code.ToLowerInvariant().Replace("-", "", StringComparison.Ordinal) + " "));
+        Assert.True(setup.TryConsume(" " + code.ToLowerInvariant().Replace("-", "", StringComparison.Ordinal) + " ", "10.0.0.1"));
         Assert.False(setup.CodeActive);
-        Assert.False(setup.TryConsume(code));
+        Assert.False(setup.TryConsume(code, "10.0.0.1"));
     }
 
     [Fact]
-    public async Task Setup_code_is_disabled_after_too_many_wrong_attempts()
+    public async Task Too_many_wrong_setup_codes_refuse_only_the_address_they_came_from()
     {
         using var portal = await TestPortal.CreateAsync();
         var (setup, code) = await StartSetupAsync(portal);
         for (var i = 0; i < FirstRunSetup.MaxAttempts; i++)
         {
-            Assert.False(setup.TryConsume("AAAA-AAAA-AAAA"));
+            Assert.False(setup.IsRefused("10.0.0.1"));
+            Assert.False(setup.TryConsume("AAAA-AAAA-AAAA", "10.0.0.1"));
         }
 
-        Assert.False(setup.CodeActive);
-        Assert.False(setup.TryConsume(code));
+        Assert.True(setup.IsRefused("10.0.0.1"));
+        Assert.False(setup.IsCorrect(code, "10.0.0.1"));
+        Assert.False(setup.TryConsume(code, "10.0.0.1"));
+
+        Assert.True(setup.CodeActive);
+        Assert.False(setup.IsRefused("10.0.0.2"));
+        Assert.True(setup.TryConsume(code, "10.0.0.2"));
+    }
+
+    [Fact]
+    public async Task Checking_the_setup_code_does_not_spend_it_but_counts_wrong_ones()
+    {
+        using var portal = await TestPortal.CreateAsync();
+        var (setup, code) = await StartSetupAsync(portal);
+        Assert.True(setup.IsCorrect(code, "10.0.0.1"));
+        Assert.True(setup.TryConsume(code, "10.0.0.1"));
+        Assert.False(setup.IsCorrect(code, "10.0.0.1"));
+
+        var (other, _) = await StartSetupAsync(portal);
+        for (var i = 0; i < FirstRunSetup.MaxAttempts; i++)
+        {
+            Assert.False(other.IsCorrect("AAAA-AAAA-AAAA", "10.0.0.1"));
+        }
+
+        Assert.True(other.IsRefused("10.0.0.1"));
     }
 
     [Fact]
@@ -234,7 +302,7 @@ public sealed class WebTests : IDisposable
         var (setup, code) = await StartSetupAsync(portal, clock);
         clock.Now += FirstRunSetup.CodeLifetime + TimeSpan.FromSeconds(1);
         Assert.False(setup.CodeActive);
-        Assert.False(setup.TryConsume(code));
+        Assert.False(setup.TryConsume(code, "10.0.0.1"));
     }
 
     [Fact]

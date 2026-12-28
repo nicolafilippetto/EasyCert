@@ -206,6 +206,62 @@ public sealed class EntraTests : IDisposable
     }
 
     [Fact]
+    public async Task A_previous_certificate_Entra_does_not_remove_is_tried_again_every_day()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = NewStore();
+        var first = store.Create(_clock.GetUtcNow());
+        var firstKeyId = Guid.NewGuid();
+        store.SaveState(new EntraCredentialState { Current = first, CurrentKeyId = firstKeyId });
+        var fake = new FakeEntra { RefuseRemoval = true };
+        var connection = new EntraConnection(store, fake, _clock);
+        _clock.Now = _clock.Now.Add(EntraCredentialStore.Lifetime - TimeSpan.FromDays(30));
+        Assert.NotNull(await connection.RenewIfNeededAsync(Options, ct));
+
+        // An hour later the renewal is finished without waiting for the next upload; Entra refuses.
+        _clock.Now += TimeSpan.FromHours(1);
+        var ex = await Assert.ThrowsAsync<EntraException>(() => connection.RenewIfNeededAsync(Options, ct));
+        Assert.Contains(first, ex.Message, StringComparison.Ordinal);
+        var state = store.LoadState();
+        Assert.Null(state.Previous);
+        Assert.Null(store.Load(first));
+        Assert.Equal(firstKeyId, Assert.Single(state.KeysToRemove).KeyId);
+        Assert.Contains("could not be removed", EntraText.SignInStatus(store), StringComparison.Ordinal);
+
+        // The agent still works, and tries again only the day after.
+        Assert.Equal(1, fake.RemovalAttempts);
+        using (await connection.ConnectAsync(Options, ct))
+        {
+        }
+
+        Assert.Null(await connection.RenewIfNeededAsync(Options, ct));
+        Assert.Equal(1, fake.RemovalAttempts);
+
+        fake.RefuseRemoval = false;
+        _clock.Now += TimeSpan.FromDays(1);
+        Assert.NotNull(await connection.RenewIfNeededAsync(Options, ct));
+        Assert.Equal(firstKeyId, Assert.Single(fake.RemovedKeys));
+        state = store.LoadState();
+        Assert.Empty(state.KeysToRemove);
+        Assert.Null(state.LastRemovalError);
+        _clock.Now += TimeSpan.FromDays(1);
+        Assert.Null(await connection.RenewIfNeededAsync(Options, ct));
+    }
+
+    [Fact]
+    public async Task A_previous_certificate_deleted_by_hand_is_not_tried_again()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = NewStore();
+        var first = store.Create(_clock.GetUtcNow());
+        store.SaveState(new EntraCredentialState { Current = first, KeysToRemove = [new EntraKeyToRemove(Guid.NewGuid(), "AB", null)] });
+        // The app registration can be read and has other keys only.
+        var fake = new FakeEntra { RefuseRemoval = true, OwnKeys = { ["AAAA"] = Guid.NewGuid() } };
+        Assert.NotNull(await new EntraConnection(store, fake, _clock).RenewIfNeededAsync(Options, ct));
+        Assert.Empty(store.LoadState().KeysToRemove);
+    }
+
+    [Fact]
     public async Task When_the_first_certificate_cannot_be_found_the_renewal_says_to_remove_it_by_hand()
     {
         var store = NewStore();
@@ -391,6 +447,8 @@ public sealed class EntraTests : IDisposable
         public List<JsonNode> Patches { get; } = [];
         public List<JsonNode> AddedKeys { get; } = [];
         public List<Guid> RemovedKeys { get; } = [];
+        public bool RefuseRemoval { get; set; }
+        public int RemovalAttempts { get; private set; }
         /// <summary>Keys on the agent's own app registration: customKeyIdentifier (base64 thumbprint) to key ID.</summary>
         public Dictionary<string, Guid> OwnKeys { get; } = [];
         public string? Authorization { get; private set; }
@@ -431,12 +489,23 @@ public sealed class EntraTests : IDisposable
 
             if (url.Contains("/removeKey", StringComparison.Ordinal))
             {
+                RemovalAttempts++;
+                if (RefuseRemoval)
+                {
+                    return Json(HttpStatusCode.Forbidden, new JsonObject { ["error"] = new JsonObject { ["code"] = "Authorization_RequestDenied", ["message"] = "Insufficient privileges to complete the operation." } });
+                }
+
                 RemovedKeys.Add(Guid.Parse(JsonNode.Parse(body)!["keyId"]!.GetValue<string>()));
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
 
             if (request.Method == HttpMethod.Get && url.Contains($"/v1.0/applications/{Object}?$select=keyCredentials", StringComparison.Ordinal))
             {
+                if (OwnKeys.Count == 0)
+                {
+                    return Json(HttpStatusCode.Forbidden, new JsonObject { ["error"] = new JsonObject { ["code"] = "Authorization_RequestDenied", ["message"] = "Insufficient privileges to complete the operation." } });
+                }
+
                 var keys = new JsonArray();
                 foreach (var (custom, keyId) in OwnKeys)
                 {

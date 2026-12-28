@@ -93,13 +93,18 @@ identity).
 1. In the portal: **Servers → Add a server**, tab **Linux**, and copy the command. It looks like:
 
    ```bash
-   curl -fsSk --pinnedpubkey 'sha256//…' https://easycert.example.internal:8443/api/agent/v1/install/… | sudo sh
+   echo 'url="https://easycert.example.internal:8443/api/agent/v1/install/…"' | curl -fsSk --pinnedpubkey 'sha256//…' -K - | sudo sh
    ```
 
    The command is single use and expires with the code. `--pinnedpubkey` makes curl accept only your
-   EasyCert server (its key is pinned in the command), so `-k` does not weaken it.
-2. Run it on the server. The script downloads the agent from EasyCert, checks its SHA-256 (to check it also
-   against the GitHub release, see [security](security.md#the-agent-cannot-be-ordered-to-run-anything)), and runs
+   EasyCert server (its key is pinned in the command), so `-k` does not weaken it. The address, which holds
+   the code, goes to curl through its standard input to keep it out of the list of processes.
+
+   This command trusts your EasyCert server for the program that runs as root. The portal also shows a second
+   one that takes the script and the agent from the GitHub release and asks for the association code; the server
+   then needs Internet access for the installation (see
+   [security](security.md#the-agent-cannot-be-ordered-to-run-anything)).
+2. Run it on the server. The script downloads the agent from EasyCert, checks its SHA-256, and runs
    `easycert-agent install`, which verifies the EasyCert CA fingerprint, associates the server and installs:
    program `/opt/easycert-agent/easycert-agent` (also as `easycert-agent` in `/usr/local/bin`), configuration
    `/etc/easycert-agent/agentsettings.json` (mode 600), identity `/var/lib/easycert-agent` (mode 700), unit
@@ -123,7 +128,8 @@ identity).
 
 Without the one-line command (no `curl`, air-gapped servers): download `easycert-agent-linux-x64` from the
 portal or the release, check it against `SHA256SUMS`, then
-`sudo ./easycert-agent-linux-x64 install --server easycert.example.internal --code EC1.…`.
+`sudo ./easycert-agent-linux-x64 install --server easycert.example.internal --code EC1.…`. The code can be in the
+environment variable `EASYCERT_CODE` instead of `--code`, which the other users of the machine can see.
 
 The address can be a host name, an IP address, `host:port` or a full `https://` URL; without a port, 8443 is
 used. If EasyCert publishes the agent API on another port (`AGENT_PORT`), add it: the portal shows the full
@@ -181,7 +187,8 @@ All types accept:
 - `AllowedNames`: refuse certificates whose names are not all covered (wildcards allowed), as a safety net.
 
 A destination writes only inside its own folder and the folder of its password file, and never through
-symbolic links. For an extra restriction, list folders in `Agent:AllowedPaths`: every destination must then
+symbolic links. On Linux it also refuses folders any user can write to and everything below them: `/tmp/certs`
+does not work, use for example `/etc/ssl/easycert`. For an extra restriction, list folders in `Agent:AllowedPaths`: every destination must then
 be inside one of them.
 
 Password files that do not exist are created with a random password (readable only by the agent's account).

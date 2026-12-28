@@ -113,6 +113,18 @@ public class AgentTests
             Assert.Equal(Path.Combine(allowed, "key.pem"), guard.Check(Path.Combine(allowed, "key.pem")));
             var ex = Assert.Throws<UnauthorizedAccessException>(() => guard.Check(Path.Combine(shared, "key.pem")));
             Assert.Contains("any user", ex.Message, StringComparison.Ordinal);
+
+            // A folder below it is no better, whatever its own permissions, nor is a configured link to it.
+            var below = Directory.CreateDirectory(Path.Combine(shared, "certs")).FullName;
+            Assert.Throws<UnauthorizedAccessException>(() => new PathGuard([below]).Check(Path.Combine(below, "key.pem")));
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, below);
+            Assert.Throws<UnauthorizedAccessException>(() => new PathGuard([link]).Check(Path.Combine(link, "key.pem")));
+
+            // A configured link to a proper folder is the administrator's choice.
+            var good = Path.Combine(root, "good");
+            Directory.CreateSymbolicLink(good, allowed);
+            Assert.Equal(Path.Combine(good, "key.pem"), new PathGuard([good]).Check(Path.Combine(good, "key.pem")));
         }
         finally
         {

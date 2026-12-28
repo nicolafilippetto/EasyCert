@@ -128,7 +128,9 @@ Push a tag `vX.Y.Z`. `.github/workflows/release.yml` then:
 3. builds the images for amd64 and arm64 with SBOM and provenance, pushes them to
    `ghcr.io/nicolafilippetto/easycert-{core,web,acme-dns}` (the core image contains the signed agent update), scans and
    signs them;
-4. creates the GitHub release with the agents, manifest and `SHA256SUMS`.
+4. creates the GitHub release with the agents, manifest, `SHA256SUMS` and `install-agent.sh`: the Linux
+   installation script (`deploy/install-agent.sh`) with the version and the checksums of the agents filled in by
+   `tools/make-install-script.sh`.
 
 ### One-time repository setup
 
