@@ -4,6 +4,6 @@
   "description": "Browser test of the EasyCert portal (run by run-e2e.sh)",
   "license": "MIT",
   "devDependencies": {
-    "playwright": "1.65.2"
+    "playwright": "1.66.1"
   }
 }
